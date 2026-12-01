@@ -1116,12 +1116,16 @@ fp_arith
  lda fp_den
  bne :special
 :sane
- lda fp_k                  ; a multiply or a divide of two numbers: here (fp_md), unless out of range
- cmp #4
- bcc :sn0
- lda fp_ta
+ lda fp_ta                 ; two numbers: here (fp_as, fp_md), unless out of range
  ora fp_tb
  bne :sn0
+ lda fp_k
+ cmp #4
+ bcs :md
+ jsr fp_as
+ bcs :sn0
+ rts
+:md
  jsr fp_md
  bcs :sn0
  rts
@@ -1331,6 +1335,7 @@ fp_p       ds 16             ; the product; the dividend's remainder (+8: a word
 fp_xb      ds 16             ; fp_mulsig: the multiplicand's bytes, doubled, a word each
 fp_pr      ds 16             ; fp_mulsig: a row's eight products, a word each
 fp_qd      ds 8              ; the quotient
+fp_lo      dw 0              ; fp_divsig's :d16: the low word, and its quotient
 fp_rsig    ds 8              ; the result's significand, before rounding
 fp_g       dw 0              ; the bit below it
 fp_sk      dw 0              ; anything below that (sticky)
@@ -1428,7 +1433,7 @@ fp_md
  ora fp_p+2
  ora fp_p
  sta fp_sk
- bra fp_mdr
+ jmp fp_mdr
 :no
  sec
  rts
@@ -1436,7 +1441,7 @@ fp_md
 :div
  jsr fp_divsig
  bcs :no
- bra fp_mdr
+ jmp fp_mdr
 * :zw - carry set when fp_a has more zero bytes than fp_b
 :zw
  sep #$20
@@ -1463,6 +1468,297 @@ fp_md
  rts
 :zc
  clc
+ rts
+
+* fp_as - fp_a = fp_a + fp_b or fp_a - fp_b (fp_k 0 or 2),
+* both tagged valid, as fp_md: carry set, nothing changed,
+* when either is not normal or the result is out of the
+* normal range (SANE then does it). The larger magnitude is
+* the result's sign and its exponent; the other is shifted
+* right by the difference into 64 bits, a word below them
+* and a sticky (fp_u), and added to or taken from the larger
+* (fp_v): a carry out is a shift right, a subtraction is
+* normalized left. A sticky is one more borrow in a
+* subtraction, so what is left below the word stays "more
+* than nothing". An exact zero is +0, -0 when rounding down.
+fp_u       ds 10             ; the smaller: a word below the significand, then the significand
+fp_v       ds 10             ; the larger, and the sum or difference (the same layout)
+fp_ss      dw 0              ; what went below fp_u's word: not 0 when anything did
+fp_bs      dw 0              ; the second operand's sign, as it is added (turned for a subtraction)
+fp_d       dw 0              ; the exponents' difference
+fp_as
+ mx %00
+ lda fp_a+6
+ bmi *+5
+ jmp :no
+ lda fp_b+6
+ bmi *+5
+ jmp :no
+ lda fp_b+8
+ ldx fp_k
+ beq :s0
+ eor #$8000
+:s0
+ and #$8000
+ sta fp_bs
+ lda fp_a+8                ; which is larger: by the exponent, then the significand
+ and #$7FFF
+ sta fp_re
+ lda fp_b+8
+ and #$7FFF
+ sta fp_d
+ lda fp_re
+ cmp fp_d
+ bne :ord
+ ldx #6
+:cw
+ lda fp_a,x
+ cmp fp_b,x
+ bne :ord
+ dex
+ dex
+ bpl :cw
+ sec
+:ord
+ bcs :keep
+ ldx #6                    ; fp_b is: it is fp_v
+:sw
+ lda fp_b,x
+ sta fp_v+2,x
+ lda fp_a,x
+ sta fp_u+2,x
+ dex
+ dex
+ bpl :sw
+ lda fp_d
+ ldx fp_re
+ sta fp_re
+ stx fp_d
+ lda fp_a+8
+ and #$8000
+ ldx fp_bs
+ stx fp_rs
+ sta fp_bs
+ bra :al
+:keep
+ ldx #6
+:kp
+ lda fp_a,x
+ sta fp_v+2,x
+ lda fp_b,x
+ sta fp_u+2,x
+ dex
+ dex
+ bpl :kp
+ lda fp_a+8
+ and #$8000
+ sta fp_rs
+:al
+ stz fp_v
+ stz fp_u
+ stz fp_ss
+ lda fp_re                 ; the difference, and the smaller shifted right by it
+ sec
+ sbc fp_d
+ sta fp_d
+ cmp #80
+ bcc :wd
+ ldx #8                    ; all of it below: the sticky
+:zu
+ stz fp_u+2,x
+ dex
+ dex
+ bpl :zu
+ inc fp_ss
+ jmp :op
+:wd
+ lda fp_d
+ cmp #16
+ bcc :by
+ lda fp_u                  ; a word
+ ora fp_ss
+ sta fp_ss
+ lda fp_u+2
+ sta fp_u
+ lda fp_u+4
+ sta fp_u+2
+ lda fp_u+6
+ sta fp_u+4
+ lda fp_u+8
+ sta fp_u+6
+ stz fp_u+8
+ lda fp_d
+ sec
+ sbc #16
+ sta fp_d
+ bra :wd
+:by
+ cmp #8
+ bcc :bits
+ lda fp_u                  ; a byte
+ and #$00FF
+ ora fp_ss
+ sta fp_ss
+ lda fp_u+1
+ sta fp_u
+ lda fp_u+3
+ sta fp_u+2
+ lda fp_u+5
+ sta fp_u+4
+ lda fp_u+7
+ sta fp_u+6
+ lda fp_u+9
+ and #$00FF
+ sta fp_u+8
+ lda fp_d
+ sec
+ sbc #8
+ sta fp_d
+:bits
+ tax
+ beq :op
+:b1
+ lsr fp_u+8
+ ror fp_u+6
+ ror fp_u+4
+ ror fp_u+2
+ ror fp_u
+ bcc :b2
+ lda #1
+ tsb fp_ss
+:b2
+ dex
+ bne :b1
+:op
+ lda fp_rs
+ cmp fp_bs
+ bne :sub
+ clc                       ; the same signs: the sum
+ lda fp_v
+ adc fp_u
+ sta fp_v
+ lda fp_v+2
+ adc fp_u+2
+ sta fp_v+2
+ lda fp_v+4
+ adc fp_u+4
+ sta fp_v+4
+ lda fp_v+6
+ adc fp_u+6
+ sta fp_v+6
+ lda fp_v+8
+ adc fp_u+8
+ sta fp_v+8
+ bcs *+5
+ jmp :done
+ ror fp_v+8                ; (the carry back in at the top)
+ ror fp_v+6
+ ror fp_v+4
+ ror fp_v+2
+ ror fp_v
+ bcc :c1
+ lda #1
+ tsb fp_ss
+:c1
+ inc fp_re
+ jmp :done
+:sub
+ lda fp_ss                 ; the difference, the sticky one more borrow (C clear)
+ cmp #1
+ bcs :sb
+ sec
+ bra :sb1
+:sb
+ clc
+:sb1
+ lda fp_v
+ sbc fp_u
+ sta fp_v
+ lda fp_v+2
+ sbc fp_u+2
+ sta fp_v+2
+ lda fp_v+4
+ sbc fp_u+4
+ sta fp_v+4
+ lda fp_v+6
+ sbc fp_u+6
+ sta fp_v+6
+ lda fp_v+8
+ sbc fp_u+8
+ sta fp_v+8
+:nw
+ lda fp_v+8                ; normalized: words, then bits
+ bne :nb
+ lda fp_v+6
+ ora fp_v+4
+ ora fp_v+2
+ ora fp_v
+ bne *+5
+ jmp :zero
+ lda fp_v+6
+ sta fp_v+8
+ lda fp_v+4
+ sta fp_v+6
+ lda fp_v+2
+ sta fp_v+4
+ lda fp_v
+ sta fp_v+2
+ stz fp_v
+ lda fp_re
+ sec
+ sbc #16
+ sta fp_re
+ bra :nw
+:nb
+ bmi :done
+:nl
+ asl fp_v
+ rol fp_v+2
+ rol fp_v+4
+ rol fp_v+6
+ rol fp_v+8
+ dec fp_re
+ lda fp_v+8
+ bpl :nl
+:done
+ ldx #6
+:rs
+ lda fp_v+2,x
+ sta fp_rsig,x
+ dex
+ dex
+ bpl :rs
+ lda fp_v
+ asl
+ lda #0
+ rol
+ sta fp_g
+ lda fp_v
+ and #$7FFF
+ ora fp_ss
+ sta fp_sk
+ jmp fp_mdr
+:zero
+ lda >FPU_CW               ; an exact zero: -0 only when rounding down
+ and #$0C00
+ cmp #$0400
+ beq :mz
+ lda #0
+ bra :zs
+:mz
+ lda #$8000
+:zs
+ sta fp_a+8
+ stz fp_a
+ stz fp_a+2
+ stz fp_a+4
+ stz fp_a+6
+ lda #1
+ sta fp_ta
+ clc
+ rts
+:no
+ sec
  rts
 
 * fp_mdr - round, check the range, and the result to fp_a
@@ -1670,13 +1966,32 @@ fp_divsig
  rol fp_p+6
  rol fp_p+8
 :go
+ lda fp_bw                 ; a divisor of 16 bits or fewer: a word of quotient at a time
+ cmp #6
+ bne :long
+ jmp :short
+:long
  lda #$8000
  sta fp_qm
  lda #6
  sta fp_qx
 :lp
- jsr :ge
+ lda fp_p+8                ; (:ge, here: the remainder the divisor or more)
+ bne :take
+ lda fp_p+6
+ cmp fp_x+6
+ bne :dec
+ lda fp_p+4
+ cmp fp_x+4
+ bne :dec
+ lda fp_p+2
+ cmp fp_x+2
+ bne :dec
+ lda fp_p
+ cmp fp_x
+:dec
  bcc :zero
+:take
  jsr :sub
  ldx fp_qx
  lda fp_qd,x
@@ -1707,6 +2022,7 @@ fp_divsig
  ora fp_p+6
  ora fp_p+8
  sta fp_sk
+:out
  ldx #6
 :cq
  lda fp_qd,x
@@ -1720,6 +2036,62 @@ fp_divsig
  rts
 :low
  sec
+ rts
+* :short - the divisor is D = fp_x+6 (the words below it 0): the
+* quotient is the dividend (65 bits, from fp_p) times 2^16, over D,
+* a word at a time from the top by :d16: 65 bits of it, the last
+* the guard; the remainder is the sticky
+:short
+ lda fp_p+6
+ sta fp_lo
+ lda fp_p+8                ; (0 or 1: less than D)
+ jsr :d16
+ ldx fp_lo
+ stx fp_mw                 ; (the quotient's bit 64)
+ ldx fp_p+4
+ stx fp_lo
+ jsr :d16
+ ldx fp_lo
+ stx fp_qd+6
+ ldx fp_p+2
+ stx fp_lo
+ jsr :d16
+ ldx fp_lo
+ stx fp_qd+4
+ ldx fp_p
+ stx fp_lo
+ jsr :d16
+ ldx fp_lo
+ stx fp_qd+2
+ stz fp_lo
+ jsr :d16
+ ldx fp_lo
+ stx fp_qd
+ sta fp_sk
+ lsr fp_mw
+ ror fp_qd+6
+ ror fp_qd+4
+ ror fp_qd+2
+ ror fp_qd
+ lda #0
+ rol
+ sta fp_g
+ bra :out
+* :d16 - A (less than D) and fp_lo over D: the quotient in fp_lo, the remainder in A
+:d16
+ ldy #16
+:dl
+ asl fp_lo
+ rol
+ bcs :ds
+ cmp fp_x+6
+ bcc :dn
+:ds
+ sbc fp_x+6
+ inc fp_lo
+:dn
+ dey
+ bne :dl
  rts
 * :ge - carry set when the remainder (65 bits) is the divisor or more
 :ge

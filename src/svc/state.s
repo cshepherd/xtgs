@@ -79,8 +79,10 @@ bs_left    dw 0
 bs_blk     adrl 0            ; bs_try's block: the map, a page for the direct page, the host's own fields
 bs_blkh    adrl 0
 bs_magic   asc 'XTGSboot'
-bs_name    str 'XTGS.STATE'
+bs_name    str 'XTGS.STATE'      ; (bs_fn: the ProDOS 8 front end's)
 bs_tmp     str 'XTGS.STATE.NEW'
+bs_gname   str 'XTGS.GS.STATE'   ; (the GS/OS application's: a state is one front end's, by its layout)
+bs_gtmp    str 'XTGS.GS.NEW'
 bs_run     dw 0              ; pages of the piece in hand
 bs_cs      adrl 0            ; and its sum
 bs_day0    dw 0              ; the day the state in hand was written (clk_days)
@@ -895,7 +897,7 @@ bs_file
  sta bs_hdr+H_PAGES
  jsr bs_tabb
  sta bs_hdr+H_TABB
- lda #bs_tmp               ; written under another name, and the old one's taken when it is whole
+ jsr bs_fnt                 ; written under another name, and the old one's taken when it is whole
  ldx #0
  jsr bs_path
  bcc :named
@@ -1039,7 +1041,7 @@ bs_file
 :wfail
  ldx bs_ent
  jsr p_close
- lda #bs_tmp
+ jsr bs_fnt  
  ldx #0
  jsr bs_path
  jsr p_destroy
@@ -1051,14 +1053,14 @@ bs_file
 :wrote
  ldx bs_ent
  jsr p_close
- lda #bs_name              ; the one before goes, and this is the state
+ jsr bs_fn                 ; the one before goes, and this is the state
  ldx #0
  jsr bs_path
  jsr p_destroy
- lda #bs_tmp
+ jsr bs_fnt  
  ldx #0
  jsr bs_path
- lda #bs_name
+ jsr bs_fn   
  ldx #$40
  jsr bs_path
  jsr p_rename
@@ -1066,6 +1068,33 @@ bs_file
  jsr st_drop               ; (the memory it took goes back)
  lda #1
  sta >BS_STAT
+ rts
+
+* bs_fn - A: the state's file name (Pascal) for this front end,
+* XTGS.STATE for ProDOS 8's and XTGS.GS.STATE for the GS/OS
+* application's (whose page begins "XTGS", as control.s's quit
+* knows it), so that each keeps its own: a state is of one
+* front end's layout and is refused by the other. bs_fnt: the
+* name it is written under until it is whole.
+bs_fn
+ mx %00
+ lda >MB_BASE
+ cmp #'XT'
+ beq :gs
+ lda #bs_name
+ rts
+:gs
+ lda #bs_gname
+ rts
+bs_fnt
+ mx %00
+ lda >MB_BASE
+ cmp #'XT'
+ beq :gs
+ lda #bs_tmp
+ rts
+:gs
+ lda #bs_gtmp
  rts
 
 * bs_write - A bytes from [pGST] to the file. C set: not all of them.
@@ -1236,7 +1265,7 @@ bs_try
  clc
  rts
 :look
- lda #bs_name
+ jsr bs_fn   
  ldx #0
  jsr bs_path
  bcs :nofile

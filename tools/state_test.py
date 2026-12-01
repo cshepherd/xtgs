@@ -70,6 +70,8 @@ PO = os.path.join(WORK, "state.po")
 CADIUS = os.path.join(HERE, "cadius_strict.sh")
 K1, K2, K3 = ":macadb:KEY1", ":macadb:KEY2", ":macadb:KEY3"
 S16 = os.environ.get("XTGS_FRONT") == "s16"
+SNAME = "XTGS.GS.STATE" if S16 else "XTGS.STATE"     # the state is one front end's (state.s bs_fn)
+STMP = "XTGS.GS.NEW" if S16 else "XTGS.STATE.NEW"
 DOWNS = int(os.environ.get("CONTROL_DOWNS", "5" if S16 else "2"))
 QUIT = int(os.environ.get("CONTROL_QUIT", "2" if S16 else "1"))
 RES = 0x050000
@@ -172,8 +174,12 @@ def set_cmd(image, cmd_lines):
         cmd_lines = tuple(cmd_lines) + ("JIT=ON",)
     if os.environ.get("XTGS_FPU"):
         cmd_lines = tuple(cmd_lines) + ("FPU=8087",)
+    cmd_lines = list(cmd_lines)
+    if os.environ.get("XTGS_LAYOUT") == "alt":              # the '+' before the command, the first line that is
+        i = next(i for i, l in enumerate(cmd_lines) if l.split("#")[0].strip())   # more than a comment
+        cmd_lines[i] = "+" + cmd_lines[i].lstrip()
     with open(cmd, "w") as f:
-        f.write(("+" if os.environ.get("XTGS_LAYOUT") == "alt" else "") + "".join(l + "\r" for l in cmd_lines))
+        f.write("".join(l + "\r" for l in cmd_lines))
     cadius("DELETEFILE", image, VOLDIR + "/XTGS.CMD")
     cadius("ADDFILE", image, VOLDIR + "/", cmd)
 
@@ -183,17 +189,17 @@ def state_of(image):
     out = os.path.join(WORK, "out")
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    r = cadius("EXTRACTFILE", image, VOLDIR + "/XTGS.STATE", out + "/", check=False)
-    got = [f for f in os.listdir(out) if f.startswith("XTGS.STATE")]
+    r = cadius("EXTRACTFILE", image, VOLDIR + "/" + SNAME, out + "/", check=False)
+    got = [f for f in os.listdir(out) if f.startswith(SNAME)]
     if r.returncode or not got:
         return None
     return open(os.path.join(out, got[0]), "rb").read()
 
 
 def put_state(image, data):
-    path = os.path.join(WORK, "XTGS.STATE#060000")
+    path = os.path.join(WORK, SNAME + "#060000")
     open(path, "wb").write(data)
-    cadius("DELETEFILE", image, VOLDIR + "/XTGS.STATE", check=False)
+    cadius("DELETEFILE", image, VOLDIR + "/" + SNAME, check=False)
     cadius("ADDFILE", image, VOLDIR + "/", path)
 
 
@@ -468,7 +474,7 @@ def step_ega(show):
     """Not a prompt: the state taken while EGADEMO shows mode 0Dh and turns its palette by the clock."""
     import egashr
     import textshr
-    cadius("DELETEFILE", PO, VOLDIR + "/XTGS.STATE", check=False)
+    cadius("DELETEFILE", PO, VOLDIR + "/" + SNAME, check=False)
     set_cmd(PO, ("S", "C=SHARED", "STATE=ON"))
     more, t = menu(3900, "6  ^")
     r = boot(PO, (t + 2400) / 60, [{"at": 3000, "coded": "EGADEMO{ENTER}"}] + more)
@@ -615,11 +621,21 @@ def step_files(show):
             print("\n".join(r["rows"]))
             sys.exit(f"FAIL state (files): {what}: the sign-on does not say {said[why]!r}")
         out.append(what)
+    # XTGS.CMD with comments and blank lines added and nothing else: the same file to the state (rd_clean).
+    fresh()
+    set_cmd(PO, ("# XTGS.CMD with comments", "", "  S   # the command", "C=SHARED#the folder", "   ",
+                 "STATE=ON      # the state"))
+    r = boot(PO, 3000 / 60)
+    if r["bootw"] != 1:
+        if show:
+            print("\n".join(r["rows"]))
+        sys.exit(f"FAIL state (files): XTGS.CMD with comments added: BS_BOOT is {r['bootw']} "
+                 f"({WHY.get(r['bootw'])}), wanted 1")
     # A file the boot never looked at, and a save that was cut off: the state, and the PC reads what is there.
     fresh()
     put_file(PO, "NEWFILE.TXT#040000", b"FROM OUTSIDE\r\n")
-    open(os.path.join(WORK, "XTGS.STATE.NEW#060000"), "wb").write(good[:5000])
-    cadius("ADDFILE", PO, VOLDIR + "/", os.path.join(WORK, "XTGS.STATE.NEW#060000"))
+    open(os.path.join(WORK, STMP + "#060000"), "wb").write(good[:5000])
+    cadius("ADDFILE", PO, VOLDIR + "/", os.path.join(WORK, STMP + "#060000"))
     r = boot(PO, 1500 / 60, [{"at": 900, "coded": "TYPE NEWFILE.TXT{ENTER}"}])
     if r["bootw"] != 1 or "FROM OUTSIDE" not in r["rows"]:
         if show:
@@ -628,7 +644,7 @@ def step_files(show):
                  f"({WHY.get(r['bootw'])}), wanted 1, and TYPE should show it")
     # The PC itself: one that has changed a file it was started from is no boot state; a file of its own making is.
     fresh()
-    cadius("DELETEFILE", PO, VOLDIR + "/XTGS.STATE")
+    cadius("DELETEFILE", PO, VOLDIR + "/" + SNAME)
     seq, t = menu(3900, "6  ^")
     r = boot(PO, (t + 900) / 60, [{"at": 3000, "coded": "ECHO REM>>AUTOEXEC.BAT{ENTER}"}] + seq)
     if r["stat"] != 6 or state_of(PO) is not None:
@@ -643,7 +659,7 @@ def step_files(show):
         sys.exit(f"FAIL state (files): a PC with a file open (COPY CON): BS_STAT is {r['stat']} "
                  f"({SAVED.get(r['stat'])}), wanted 2, and XTGS.STATE as it was")
     fresh()
-    cadius("DELETEFILE", PO, VOLDIR + "/XTGS.STATE")
+    cadius("DELETEFILE", PO, VOLDIR + "/" + SNAME)
     seq, t = menu(4500, "6  ^")
     r = boot(PO, (t + 2400) / 60, [{"at": 3000, "coded": "ECHO MINE>OWN.TXT{ENTER}"},
                                    {"at": 3400, "coded": "TYPE OWN.TXT{ENTER}"},
@@ -655,7 +671,8 @@ def step_files(show):
                  f"({SAVED.get(r['stat'])}), wanted 1, and the state's files are {names}")
     fresh()
     os.remove(pristine)
-    print("PASS state (files): a boot, and BS_BOOT and the sign-on say why, with " + "; ".join(out)
+    print("PASS state (files): a boot, and BS_BOOT and the sign-on say why, with " + "; ".join(out) +
+          ". XTGS.CMD with only comments and blank lines added: the state"
           + ". A new file of no concern to the boot (and what a cut-off save left): the state, and TYPE shows the "
           "file. A PC that has added to AUTOEXEC.BAT is not saved; one that has made, read and deleted a file of its "
           "own is, and is held to none of that; one with a file open is told so in the accessory")
@@ -749,7 +766,7 @@ def step_bad(show):
     out = []
     for what, data, cmd, why in cases:
         if data is None:
-            cadius("DELETEFILE", PO, VOLDIR + "/XTGS.STATE", check=False)
+            cadius("DELETEFILE", PO, VOLDIR + "/" + SNAME, check=False)
         else:
             put_state(PO, data)
         set_cmd(PO, cmd or ("S", "C=SHARED", "STATE=ON"))
@@ -769,7 +786,7 @@ def step_time(show):
     good = open(os.path.join(WORK, "XTGS.STATE.good"), "rb").read()
     lines = []
     for zip_, name in ((False, "stock (2.8 MHz)"), (True, "a 16 MHz ZipGS")):
-        cadius("DELETEFILE", PO, VOLDIR + "/XTGS.STATE", check=False)
+        cadius("DELETEFILE", PO, VOLDIR + "/" + SNAME, check=False)
         r = boot(PO, 6600 / 60, zip=zip_)
         cold = first(r, "mark", 0xBEEF)
         put_state(PO, good)

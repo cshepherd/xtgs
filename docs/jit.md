@@ -1033,3 +1033,43 @@ cycles); the pointer routine for stores (53 cycles: 8% of Keen); Larry 2's
 comparing (13%) and its translator (9%: 23 pieces a second); Thexder's
 single `LODS` and `STOS` by the pointer routines and its stores to the
 screen (12%).
+
+## 2026-11-25: the 8087, the stack inline
+
+**The 8087's instructions** are their own kind, `K_FPU` (docs/8087.md,
+"Arithmetic done here"): the template `fpu` sets what the interpreter's
+`modrm_b` would and calls the 8087's image itself, leaving the piece only
+for the interrupt it asks for (status 10, `jr_nmi`) or a store of its onto
+a page of code (status 0). `WAIT` is a `NOP`. Turbo Pascal's benchmark with
+the 8087: 20.7 s with the translator before, 17.8 after, against the
+interpreter's 18.3.
+
+**PUSH and POP inline.** Every `LDY #IP` / `JSR h_push` or `h_pop` pair in
+a template is assembled as the helper's own first lines (`stack_inline`
+in `tools/gen_jit.py`: SP against the range `sp_sync` keeps, `jSPO` to
+`jSPO2` for a push and `jSPM` for a pop, and the store or load through
+`[bSS],y`), the pair itself kept for the slow way, where it is as before
+(`h_bailr` still finds the IP before the `JSR`). Some fifteen cycles fewer
+a push or a pop, nineteen bytes more of code. Measured with
+`tools/jit_profile.py` against a build without it: GW-BASIC's loop 89,272
+guest writes a second to 93,245 (+4.5%), `h_push` and `h_pop` (6.4% and
+5.5% of its time) gone; Keen's loading has no push or pop left in its
+profile (they were 15% of it), but two runs of it do not do the same work
+in their window, so its gain is not measured; Larry 2 68,086 to 67,174
+(-1.3%) with 16% more calls and returns a second in its window, and its
+cache emptied 10 times in the run where it was 8: about even.
+
+**Flags before a return: not done.** An instruction that sets flags before
+a `RET` stores them all (`vLP`, `vLRES` for PF, `vFS` and `vFD` for AF),
+because the code returned to may read them, and whether to store is
+decided there, before the `RET` knows where it goes. The return could look
+up whether its target reads flags, but by then the operands PF and AF are
+made from are gone: only `vLP`'s part could wait, a third of the cost.
+Getting Keen's tenth back would take speculation with a way back, which
+this translator has not got.
+
+**A fault in the generator:** `kt_tab` (nothing falls through this kind)
+was written as the first sixteen bytes only. A seventeenth kind read
+whatever followed the table; `K_FPU` read a byte that said it ended its
+piece, and the pieces made of it ran off their end into the 65816's
+monitor. All the lines are written now.

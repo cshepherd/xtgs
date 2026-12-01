@@ -77,6 +77,7 @@ OPC = {
     ("jmp", "abs"): 0x4C, ("jsr", "abs"): 0x20, ("rts", ""): 0x60, ("rtl", ""): 0x6B,
     ("bit", "dp"): 0x24, ("tsb", "dp"): 0x04, ("trb", "dp"): 0x14,
     ("clv", ""): 0xB8, ("lda", "ily"): 0xB7, ("ora", "dp"): 0x05, ("and", "dp"): 0x25,
+    ("jsl", "long"): 0x22, ("cpy", "dp"): 0xC4, ("sta", "ily"): 0x97,
 }
 
 
@@ -95,6 +96,8 @@ class Tmpl:
                 mode, size = ("imm", 2 if width == 16 else 1)
             elif mode in ("i16", "abs"):
                 size = 2
+            elif mode == "long":
+                size = 3
             elif mode in ("dp", "il", "ily", "i8", "rel"):
                 size = 1
             else:
@@ -116,7 +119,10 @@ class Tmpl:
                 self.fix.append((at, sid))
                 self.bytes += [0] * size
             elif isinstance(arg, str):                      # a name Merlin knows: a helper, a bank
-                if size == 2 and arg.startswith("^"):      # (a bank as a 16-bit immediate)
+                if size == 3:                               # (an entry of an image at the start of its bank:
+                    off, bank = arg.split("@")              # "3@FPU_BASE", the offset and the image)
+                    self.bytes += [int(off) & 0xFF, int(off) >> 8, f"^{bank}"]
+                elif size == 2 and arg.startswith("^"):    # (a bank as a 16-bit immediate)
                     self.bytes += [arg, 0]
                 elif size == 2:
                     self.bytes += [f"<{arg}", f">{arg}"]
@@ -141,9 +147,41 @@ class Tmpl:
 TEMPLATES = []
 INDEX = {}
 
+# PUSH and POP inline: the helpers' own first lines (h_push, h_pop in jit.s), and the helper itself, with
+# the instruction's IP before it (h_bailr), only when SP is not in the range sp_sync keeps (jSPO to
+# jSPO2 for a push, jSPM for a pop). Every LDY #IPC / JSR h_push or h_pop pair is made this as it is
+# assembled: some fifteen cycles fewer a push or pop, nineteen bytes more of code.
+jSPM, jSPO, jSPO2 = 0xD2, 0xDC, 0xDE
+STK_SLOW = 0                                                # (a label of each its own within its template)
+
+
+def stack_inline(code):
+    global STK_SLOW
+    out, i = [], 0
+    while i < len(code):
+        ins = code[i]
+        nxt = code[i + 1] if i + 1 < len(code) else None
+        if (isinstance(ins, tuple) and ins == ("ldy", "i16", "IPC") and isinstance(nxt, tuple) and
+                nxt[:2] == ("jsr", "abs") and nxt[2] in ("h_push", "h_pop")):
+            STK_SLOW += 1
+            sl, dn = f"stk_s{STK_SLOW}", f"stk_d{STK_SLOW}"
+            if nxt[2] == "h_push":
+                out += [("ldy", "dp", rSP), ("dey",), ("dey",), ("cpy", "dp", jSPO), ("bcc", "rel", sl),
+                        ("cpy", "dp", jSPO2), ("bcs", "rel", sl), ("sty", "dp", rSP), ("sta", "ily", bSS),
+                        ("bra", "rel", dn)]
+            else:
+                out += [("ldy", "dp", rSP), ("cpy", "dp", jSPM), ("bcs", "rel", sl), ("lda", "ily", bSS),
+                        ("iny",), ("iny",), ("sty", "dp", rSP), ("bra", "rel", dn)]
+            out += [sl, ins, nxt, dn]
+            i += 2
+            continue
+        out.append(ins)
+        i += 1
+    return out
+
 
 def T(name, width, code):
-    t = Tmpl(name, width, code)
+    t = Tmpl(name, width, stack_inline(code))
     INDEX[name] = len(TEMPLATES) + 1                        # 0 is "none"
     TEMPLATES.append(t)
     return INDEX[name]
@@ -558,12 +596,26 @@ T("cmc", 16, [("lda", "dp", vLP), ("eor", "imm", 0x0001), ("sta", "dp", vLP)])
 T("cld", 16, [("lda", "dp", rFL), ("and", "imm", 0xFFFF - F_DF), ("sta", "dp", rFL)])
 T("std", 16, [("lda", "dp", rFL), ("ora", "imm", F_DF), ("sta", "dp", rFL)])
 
+# ---- an 8087 instruction (ESC, K_FPU; docs/8087.md), called here as the interpreter's fpx calls it: the
+# operand's offset in vEA and its pointer in pEA (fpu_ea, then the pointer routine, read and byte: the
+# 8087 reads and writes the operand itself), vEASEG the segment base's place (D16), vMODRM the ModR/M
+# byte (T16), X the instruction's first byte + 1 (a prefix's: the 8087 records X - 1, and vSEGOVR is 0
+# in translated code), A the opcode's low three bits (I16). Carry back: the 8087
+# asks for its interrupt, which the core gives at the next IP (jitc.s, status 10). The epoch on
+# afterwards: the 8087 stored onto a page of code (src/fpu, fp_jep), and the interpreter goes on.
+VEA, VMODRM, VEASEG = 0x2C, 0x32, 0xB0
+T("fpu_ea", 16, [("sta", "dp", VEA)])
+T("fpu", 16, [("lda", "imm", "D16"), ("sta", "dp", VEASEG), ("lda", "imm", "T16"), ("sta", "dp", VMODRM),
+              ("lda", "dp", jEP), ("pha",), ("ldx", "i16", "IPC"), ("inx",), ("lda", "imm", "I16"),
+              ("jsl", "long", "3@FPU_BASE"), ("pla",), ("bcs", "rel", "n"), ("cmp", "dp", jEP), ("beq", "rel", "END"),
+              ("ldy", "i16", "IPN"), ("lda", "imm", 0), ("rtl",), "n", ("ldy", "i16", "IPN"), ("lda", "imm", 10), ("rtl",)])
+
 # ---- the opcodes
 (K_EXIT, K_STEP, K_GEN, K_JCC, K_JMP8, K_JMP16, K_LOOP, K_JCXZ, K_STR, K_GRP, K_SEG, K_ONE, K_LEA, K_CALL, K_RET,
- K_IND) = range(16)
+ K_IND, K_FPU) = range(17)
 KNAMES = ("EXIT", "STEP", "GEN", "JCC", "JMP8", "JMP16", "LOOP", "JCXZ", "STR", "GRP", "SEG", "ONE", "LEA", "CALL", "RET",
-          "IND")
-KT = [1 if k in (K_EXIT, K_JMP8, K_JMP16, K_CALL, K_RET, K_IND) else 0 for k in range(16)]
+          "IND", "FPU")
+KT = [1 if k in (K_EXIT, K_JMP8, K_JMP16, K_CALL, K_RET, K_IND) else 0 for k in range(17)]
 # what follows the opcode byte: a ModR/M byte; an immediate of 8 or 16 bits (SX: the 8 sign-extended to the
 # operand's 16); the operand is the register in the opcode's low three bits, or AL/AX (ACC), or the byte or
 # word at a 16-bit address (MOFFS); F6: an immediate only for /0 and /1, its size the operand's
@@ -643,7 +695,8 @@ op(0x8F, K_GEN, SET_INDEX["pop_rm"], L_MODRM)
 op(0x98, K_ONE, one("cbw"))
 op(0x99, K_ONE, one("cwd"))
 op(0x9A, K_EXIT, STACK)                                     # CALL far
-op(0x9B, K_STEP)
+op(0x9B, K_ONE, 0)                                          # WAIT: nothing to wait for (op_9B), so a NOP: an
+                                                            # 8087 program has one before every ESC (docs/8087.md)
 op(0x9C, K_EXIT, STACK)                                     # PUSHF
 op(0x9D, K_EXIT, PURE)                                      # POPF (an interrupt it lets in: jit_hook sees it owed)
 op(0x9E, K_STEP)
@@ -676,11 +729,9 @@ op(0xD3, K_GRP, 9, L_MODRM)
 op(0xD4, K_STEP, 0, L_I8)
 op(0xD5, K_STEP, 0, L_I8)
 op(0xD7, K_STEP)
-for o in range(0xD8, 0xE0):                                 # ESC: the 8087's, or nothing. The interpreter does it
-    op(o, K_STEP, 0, L_MODRM)                               # inside the piece: a store of the 8087's onto a page of
-                                                            # code puts the epoch on (src/fpu: fp_put), and an
-                                                            # interrupt it asks for changes CS:IP, either of which
-                                                            # sends jit_hook to the dispatcher
+for o in range(0xD8, 0xE0):                                 # ESC: the 8087's, called from the piece (em_fpu: the
+    op(o, K_FPU, 0, L_MODRM)                                # template fpu above); with no 8087, K_STEP's way: the
+                                                            # interpreter does it inside the piece
 op(0xE0, K_EXIT, PURE)
 op(0xE1, K_EXIT, PURE)
 op(0xE2, K_LOOP, 0, L_I8)
@@ -748,7 +799,7 @@ def main():
     L += [f"TS_{n} = {v}" for n, v in (("W8", W8), ("MEMW", MEMW), ("WORDMEM", WORDMEM), ("SREG", SREG), ("FAR", FAR),
                                        ("CIN", CIN), ("CINV", CINV))]
     L += [f"TP_{n.upper()} = {INDEX[n]}" for n in ("w8", "w16", "linkf", "linkb", "jmp", "guard", "step", "x0", "x5", "x6",
-                                                    "x7", "call", "cin", "cinv", "cflip", "ea_y", "fetch_b", "fetch_w",
+                                                    "x7", "call", "cin", "cinv", "cflip", "ea_y", "fetch_b", "fetch_w", "fpu", "fpu_ea",
                                                     "fetch_bd", "fetch_wd",
                                                     "loop", "jcxz", "lods_b", "lods_w", "stos_b",
                                                     "stos_w", "movs_ld_b", "movs_ld_w", "movs_st_b", "movs_st_w",
@@ -757,7 +808,7 @@ def main():
           f"TP_STEP_LEN = {len(TEMPLATES[INDEX['step'] - 1].bytes)}",
           f"SET_MOV_SR = {SET_INDEX['mov_sr_rm']}", ""]
     L += ["sl_size" + dfb([0] + [sz for _, (sid, sz) in sorted(SLOTS.items(), key=lambda kv: kv[1][0])])[0]]
-    L += ["kt_tab " + dfb(KT)[0]]
+    L += ["kt_tab"] + dfb(KT)                                # (every line: there are more than sixteen kinds)
     L.append("ea_rt                      ; the pointer routines: base * 6 + write * 3 + size (byte, word, four bytes)")
     names = ea_routines()
     for i in range(0, len(names), 6):

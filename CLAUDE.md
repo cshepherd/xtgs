@@ -154,10 +154,17 @@ make release      build/release/xtgs-VERSION.po (XTGS_VERSION in the Makefile):
                   (tools/release_image.py); make run-release boots it in
                   Ample's MAME
 make games-image  build/boot/games.po: the release volume as a Tandy 1000
-                  (VIDEO=TANDY) on an 8 MB disk (GAMESIZE=), with the games'
+                  (VIDEO=TANDY) on a 16 MB disk (GAMESIZE=; the build stops
+                  when less than STATEROOM, 3 MB, is left free: room for
+                  XTGS.STATE and XTGS.GS.STATE and a save's new copy:
+                  release_image.py --room), with the games'
                   folders of release/shared on it (the Makefile's GAMES:
                   lsl2, a Sierra game whose RESOURCE.CFG names TANDY320.DRV
-                  and JR.DRV, outrun, arkanoid, keen1, mech, sub688, carmen, thexder: whichever are there), which
+                  and JR.DRV, outrun, arkanoid, keen1, mech, sub688, carmen, thexder, and tp55
+                  (Turbo Pascal 5.5, unpacked by its own UNPACK under XT/GS)
+                  and simcity (SimCity 1.10, SIMCITY.CFG set to Screen Mode e,
+                  the EGA's 320x200: its Tandy mode wants a TDY folder of
+                  graphics this copy has not got): whichever are there), which
                   make release leaves out and .gitignore keeps out of the
                   tree (release_image.py's --without and --cmd); make
                   run-games boots it in Ample's MAME; lsl-image and run-lsl
@@ -176,6 +183,12 @@ make games-test-image
                   is the user's working volume, with their boot state and
                   their XTGS.CMD on it. Never rebuild it (games-test-image)
                   or write to it unasked; work on a copy
+make testing-image
+                  build/boot/testing.po: the EGA games volume (all of GAMES)
+                  with JIT=ON, STATE=ON and FPU=8087 and the file FPU: the
+                  volume for trying everything on a IIGS or in MAME (make
+                  run-testing boots the one there). Like gamestest.po it is
+                  the user's once they have used it: do not rebuild it unasked
 make test-joy     the IIGS's joystick as the PC's game port (docs/joystick.md):
                   JOYTEST L under FreeDOS, MAME's joystick (XTGS_GAMEIO=joy)
                   moved by the harness, its lines judged (tools/joy_test.py;
@@ -212,8 +225,9 @@ make test-xms     the XMS driver (docs/xms.md): FreeDOS booted from a folder
                   XTGS_LAYOUT=alt and XTGS_FRONT=s16 by hand
 make test-fpu     the 8087 as a program of the time finds it (docs/8087.md,
                   M9.2; its instructions are the .COM tests fpuops (168
-                  cases), fpuext (90) and fpumd (362: the multiply and
-                  divide the image does itself, fp_md, instead of SANE's),
+                  cases), fpuext (90), fpumd (474: the multiply and
+                  divide the image does itself, fp_md, instead of SANE's)
+                  and fpuas (503: its add and subtract, fp_as),
                   written with their expected
                   results in exact arithmetic by tools/gen_fputest.py:
                   edit the generator, not them; fpuenv is the environment
@@ -292,7 +306,16 @@ a letter after it is its mode, `K U`, `K S`, `K L`, `K G`, `K C`: unlinked,
 the old self-loop link, every direct edge linked, linked with the guard's
 count in X, and translating at every dispatch; it elides flags and is right
 for the bench loops only).
-The loaders read the first line only. A later line `X=path` (`C=/VOL/DIR`,
+A `#` and the rest of its line are a comment, and blank lines are
+skipped: the command is the first line with anything left (the loaders'
+`read_cmd` read the file 32 bytes at a time, to its end: a line
+`FPU=8087` decides whether they load `FPU`), and
+SVC takes the comments and blank lines out of the whole file as it reads
+it (`rd_clean`, before `rd_readcfg` goes through it and the boot state
+keeps its copy, so a comment changed is not `XTGS.CMD` changed). The
+release's file is `release/XTGS.CMD`, every setting explained in it and
+commented out (`tools/release_image.py` makes a `--cmd` line's example
+a setting; `tests/com/cmdcmt.json` is the parse). A later line `X=path` (`C=/VOL/DIR`,
 or `C=DIR` below the launch folder) is the shared drive, which SVC reads
 for itself under `D` and `S` (`rd_readcfg`; under `S` the drive is always
 `C:` and the folder `SHARED` when no line names one). A line `VIDEO=CGA`,
@@ -303,13 +326,15 @@ before or after that one, is a PC with no EGA (`eg_none`, `ega_off`: mode
 the video array and modes 08h, 09h and 0Ah; docs/tandy.md), and `FPU=8087`
 gives the PC an 8087 (`FPU_CFG`; the file `FPU` must be on the volume;
 `FPU=OFF` or no line is none; docs/8087.md: every 8087 instruction, the
-environment and unmasked exceptions (INT 2) are done; until it has run on
-a real IIGS `tools/release_image.py` puts the file on a volume only when a
-`--cmd FPU=8087` asks), and `JIT=ON`
+environment and unmasked exceptions (INT 2) are done; every volume
+`tools/release_image.py` makes has the file, and the front ends load it
+and start SANE only when the line is there: `read_cmd` reads the whole
+file for it, `rc_fpu`, by `rd_readcfg`'s rule), and `JIT=ON`
 turns the translator on (`JIT_CFG`; the file `JIT` must be on the volume,
 which the release and the games volumes have; `make games-image JIT=1`
 writes the line; docs/jit.md), and `STATE=ON` starts the PC from the file
-`XTGS.STATE` beside `CORE` when there is one that is this build's, this
+`XTGS.STATE` beside `CORE` (`XTGS.GS.STATE` for the GS/OS application:
+each front end its own, `bs_fn`) when there is one that is this build's, this
 layout's and this `XTGS.CMD`'s, no more than 250 days old, and the files
 the PC was booted from are what they were (`BS_CFG`, `bs_try`; under `S`
 only; off unless the line is there; docs/state.md). The same routine reads both,
@@ -343,7 +368,7 @@ come from `../somi-iigs-port/iigs`; `tools/check_mx.py` from `../fgx`.
 | `tests/cpu/EXCLUDE.md` | which vectors the packer drops and why; known deviations |
 | `tests/bench/*.asm` | nasm benchmark programs (`-DOUTER=n`) |
 | `tests/snd/psgwav.asm` | the fourteen sounds `make test-psg` records; its table is repeated in `tools/psg_test.py` (`SOUNDS`): change the two together |
-| `third_party/` | `8088/` SingleStepTests vectors (fetched, git-ignored), `font8x8/` public-domain font, `minix/` the Minix 1.5 demonstration diskette and its licence (distributed with the tree; keep the image unmodified, its sha256 is in the README there) |
+| `third_party/` | `8088/` SingleStepTests vectors (`v2/` is tracked in git, 726 MB: never delete the checkout to save space), `font8x8/` public-domain font, `minix/` the Minix 1.5 demonstration diskette and its licence (distributed with the tree; keep the image unmodified, its sha256 is in the README there) |
 
 ## Memory
 
@@ -564,17 +589,28 @@ what the rest of the tree owes it is this:
 - A template's `JSR` to a helper that can give the instruction back
   (`h_push`, `h_pop`, `h_retf`, the pointer routines) has `LDY #IP`
   straight before it: the helper reads the IP out of the code
-  (`h_bailr`). Keep the two together in a new template.
+  (`h_bailr`). Keep the two together in a new template. A `LDY #IPC` /
+  `JSR h_push` or `h_pop` pair is assembled with the helper's fast path
+  inline before it (`stack_inline` in `tools/gen_jit.py`): a change to
+  `h_push`'s or `h_pop`'s first lines (the ranges `jSPO`/`jSPO2`,
+  `jSPM`) goes there too.
 - `tools/jit_profile.py report NAME --jit` prints the translator's own
   counts over the window (why the epoch went on, pieces compared) and its
   rings (the last addresses the interpreter was given the run at, the
   last refusals, the last stores beside code): look there before guessing
   why a workload is slow with it.
-- The 8087's instructions (ESC, docs/8087.md M9.6) are `K_STEP`: the
-  interpreter does them inside a piece. An 8087 store onto a page of
-  translated code puts the epoch on itself (`fp_jep` in `src/fpu`, which
-  finds `pg_map` by the word at `JIT_BASE+3`: keep that word there), and
-  its interrupt changes CS:IP; either sends `jit_hook` to the dispatcher.
+- The 8087's instructions (ESC, docs/8087.md "Arithmetic done here")
+  are `K_FPU`: translated code calls the image itself (`em_fpu`, the
+  template `fpu`: `vEA`, `pEA`, `vEASEG` and `vMODRM` set as `modrm_b`
+  would, X the instruction's first byte + 1, `jsl` to `FPU_BASE+3`,
+  whose bank byte the JIT image's relocation list carries); with no
+  8087 they are `K_STEP`'s. `WAIT`, which an 8087 program has before
+  each, is a `NOP`. An 8087 store onto a page of translated code puts
+  the epoch on itself (`fp_jep` in `src/fpu`, which finds `pg_map` by the
+  word at `JIT_BASE+3`: keep that word there), and the template then
+  leaves the piece (status 0 at the next IP); the interrupt it asks for
+  is status 10 (`jr_nmi`, INT 2 at the next IP). A kind added to
+  `gen_jit.py` needs its entry in `em_kind` (`emit.s`) too.
 - After a change to `src/jit`, `tools/gen_jit.py` or `jitc.s`: `jit_fuzz.py
   --micro`, `--micro --small` and three seeds (one of them `--small`), `XTGS_JIT=1 make test-com`, `XTGS_JIT=1 make
   test-share BOOT=1`, and the micro run under `XTGS_LAYOUT=alt`.

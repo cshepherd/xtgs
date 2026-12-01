@@ -266,7 +266,7 @@ em_region
  sec
  rts
 em_kind da em_exit,em_step,em_gen,em_jcc,em_jmp,em_jmp,em_loop,em_jcxz,em_str,em_exit,em_exit,em_one,em_lea
- da em_call,em_ret,em_gen
+ da em_call,em_ret,em_gen,em_fpu
 
 * em_out - on at IP A, wherever its code is: the dispatcher's work the
 * first time, a jump from then on (a link; back from here, the guard
@@ -304,6 +304,54 @@ em_step                    ; the interpreter's, this one instruction, and back h
  sta sl_val+SL_T16+SL_T16
  lda #TP_STEP
  jmp stamp
+* em_fpu - an 8087 instruction (ESC), called from the piece
+* (gen_jit.py, fpu): for a memory operand the offset into vEA
+* and the pointer routine's pEA (a read of a byte: the 8087
+* moves the operand itself, and a store of its onto code puts
+* the epoch on), then the call. A segment prefix is the
+* operand's segment, and the instruction's first byte, which X
+* gives the 8087 (its address is X - 1: vSEGOVR is 0 here).
+* With no 8087 (the core left the opcodes as they were),
+* K_STEP's way.
+em_fpu
+ mx %00
+ lda >FPU_ON
+ beq :step
+ lda em_mod
+ cmp #$00C0
+ bcs :call
+ ldx em_op
+ lda oi_l,x
+ and #$00FF
+ sta em_l
+ stz em_nost
+ jsr em_eo                 ; (em_t: the segment base's place)
+ lda #TP_FPU_EA
+ jsr stamp
+ lda #TP_EA_Y
+ jsr stamp
+ ldx em_i                  ; (the prefix's, if there is one)
+ lda i_x+1,x
+ and #$00FF
+ bne :seg
+ lda em_t
+:seg
+ pha
+ stz em_wr
+ stz em_fl
+ jsr em_eat
+ pla
+ sta sl_val+SL_D16+SL_D16
+:call
+ lda em_mod
+ sta sl_val+SL_T16+SL_T16
+ lda em_op
+ and #$0007
+ sta sl_val+SL_I16+SL_I16
+ lda #TP_FPU
+ jmp stamp
+:step
+ jmp em_step
 em_call                    ; CALL: the return address pushed, then on at the target
  mx %00
  lda #TP_CALL

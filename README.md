@@ -10,6 +10,42 @@ Tandy 1000 with that machine's own graphics modes and three-voice sound. It also
 from its demonstration diskette, which
 drives the PC's interrupt controller, diskette controller and 6845 itself.
 
+## New in 1.1
+
+- **JIT Turbofan.** A translator turns the 8086 code a program runs most
+  into 65816 code and runs that instead of interpreting it. In MAME at
+  16 MHz, Commander Keen starts three times as fast, a GW-BASIC loop runs
+  2.8 times as fast, Leisure Suit Larry 2 and Arkanoid about 1.7 times and
+  Thexder 1.5 times. A game that waits on its timer runs no faster. Turn it
+  on with the line `JIT=ON` in `XTGS.CMD` (`docs/jit.md`).
+- **Launch DOS programs from GS/OS.** In the Finder, `.EXE`, `.COM`,
+  `.BAT` and `.BAS` files have XT/GS's icon. Open one that is in the shared
+  folder and XT/GS starts DOS and runs it; a `.BAS` runs in GW-BASIC
+  ([Quick start](#quick-start), `docs/finder.md`).
+- **Thaw to boot.** Choice 6 of the desk accessory XTGS Control writes the
+  PC as it is to a file: `XTGS.STATE`, or `XTGS.GS.STATE` when XT/GS was
+  started from GS/OS. With the line `STATE=ON`, XT/GS starts from that
+  file instead of booting FreeDOS, four times as fast: 25 seconds to the
+  prompt instead of 77 on a stock IIGS, 5 instead of 16 at 16 MHz. It
+  boots FreeDOS instead when `AUTOEXEC.BAT` or another file DOS booted
+  from has changed, when `XTGS.CMD` has changed, or when the file is
+  another build's. DOS's date comes from the IIGS clock either way
+  (`docs/state.md`).
+- **8087 support.** With the line `FPU=8087` the PC has a math
+  coprocessor, and programs that look for one find it (Norton SI says
+  "Co-Processor: 8087"). Every 8087 instruction works, along with its
+  exceptions through `INT 2`. XT/GS does add, subtract, multiply and
+  divide itself and uses the IIGS's SANE for the rest. A Turbo Pascal 5.5
+  benchmark built for the 8087 runs 5.7 times as fast as it does on Turbo
+  Pascal's own software emulator (18 seconds instead of 105 on a stock
+  IIGS), and JIT Turbofan calls the 8087 directly (`docs/8087.md`).
+- Also: `XTGS.CMD` explains itself. A `#` and the rest of its line are a
+  comment, and every setting is listed there, commented out.
+
+Everything new was tested in MAME. JIT Turbofan, the boot state and the
+8087 are off unless their line is in `XTGS.CMD`; without them XT/GS runs
+as 1.0 did.
+
 
 | | |
 | --- | --- |
@@ -142,11 +178,11 @@ make dos-image    # build/boot/boot.po: the same plus FreeDOS in the folder SHAR
 make run-dos      # boot that in Ample's MAME
 make tandy-image  # build/boot/tandy.po: that volume as a Tandy 1000 (VIDEO=TANDY)
 make run-tandy    # boot that in Ample's MAME: TDYSND and TDYDEMO at the prompt
-make release      # build/release/xtgs-1.0.po: the 800K volume to hand out (below)
+make release      # build/release/xtgs-1.1.po: the 800K volume to hand out (below)
 make test-release # boot copies of it headless, from ProDOS 8 and from GS/OS
 ```
 
-`make release` builds the volume to hand out, `build/release/xtgs-1.0.po`
+`make release` builds the volume to hand out, `build/release/xtgs-1.1.po`
 (the version is `XTGS_VERSION` in the Makefile): one 800K ProDOS disk, named
 `XTGS`, that a IIGS boots from ProDOS 8 straight into FreeDOS, and that also
 holds the GS/OS application `XTGS` with its Finder icon beside
@@ -329,7 +365,8 @@ the shared drive, above, and `VIDEO=CGA` makes the PC one with no EGA, for
 a program that would pick an EGA mode XT/GS does not have (`docs/ega.md`).
 `VIDEO=TANDY` makes it a Tandy 1000 (no EGA either; `docs/tandy.md`), and
 that line command `C` reads too. `JIT=ON` turns the translator on
-(`docs/jit.md`). `STATE=ON` (command `S`) starts the PC from the file
+(`docs/jit.md`). `FPU=8087` gives the PC an 8087, with the file `FPU`
+beside `CORE` (`docs/8087.md`). `STATE=ON` (command `S`) starts the PC from the file
 `XTGS.STATE` when the desk accessory's "Save to start from" has written
 one, in place of booting FreeDOS: four times as fast as the boot. FreeDOS
 boots all the same when `AUTOEXEC.BAT` or another file the boot read has

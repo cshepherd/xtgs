@@ -29,8 +29,8 @@
 #                         command D; make run-disk boots it in Ample's MAME
 #   make minix-image      the same with the Minix diskette; make run-minix boots it
 #   make games-image      build/boot/games.po: the release volume as a Tandy 1000 on
-#                         an 8 MB disk with the games' folders of release/shared
-#                         (GAMES: lsl2, outrun, arkanoid, keen1, mech, sub688, carmen, thexder; make run-games boots it;
+#                         a 16 MB disk with the games' folders of release/shared
+#                         (GAMES: lsl2, outrun, arkanoid, keen1, mech, sub688, carmen, thexder, tp55, simcity; make run-games boots it;
 #                         lsl-image and run-lsl are the same)
 #   make games-test-image build/boot/gamestest.po: the same games on a PC with the EGA,
 #                         with JIT=ON and STATE=ON: for trying the translator, the
@@ -77,7 +77,7 @@ CORE_SRCS := src/core/core.s src/core/probe.s src/core/run.s src/core/jit.s src/
 # (the 8087's, here for the build number below: its rules are with the translator's)
 FPU_SRCS  := src/fpu/fpu.s $(INCLUDES)
 
-.PHONY: all image finder test-m0 test-cpu test-com test-dos test-share test-clock test-minix test-psg test-layout test-gsos test-s16 check-s16 bench boot-dos boot-shared run run-dos dos-image tandy-image run-tandy release run-release test-release lsl-image run-lsl games-image run-games games-ega-image run-games-ega games-test-image run-games-test sane-spike sane-basic test-fpu test-joy test-mouse test-xms test-open test-control test-state test-serial disk-image run-disk clean lint minix-image run-minix
+.PHONY: all image finder test-m0 test-cpu test-com test-dos test-share test-clock test-minix test-psg test-layout test-gsos test-s16 check-s16 bench boot-dos boot-shared run run-dos dos-image tandy-image run-tandy release run-release test-release lsl-image run-lsl games-image run-games games-ega-image run-games-ega games-test-image run-games-test testing-image run-testing sane-spike sane-basic test-fpu test-joy test-mouse test-xms test-open test-control test-state test-serial disk-image run-disk clean lint minix-image run-minix
 
 all: $(PO)
 
@@ -124,7 +124,7 @@ $(B)/xtgs16: $(GS_SRCS)
 # ICON_REMAP: the records use $9 for the red of the D, which the Finder's
 # 640 mode draws as aqua (a pixel is a dithered pair there); $4 is its red.
 # Empty for the records exactly as they are.
-XTGS_VERSION := 1.0
+XTGS_VERSION := 1.1
 ICONS        := icon/dos_32x32.qdicon.bin icon/dos_16x16.qdicon.bin
 # FreeDOS for Mode B (the rule is with boot-dos): the floppy image, the
 # folder with the same files that DOS boots from as C: (made with the image),
@@ -396,13 +396,13 @@ run-tandy: $(B)/boot/tandy.po
 # the demos, with release/shared's AUTOEXEC.BAT. run-release boots it in
 # Ample's MAME; test-release boots it headless both ways (tools/release_test.py).
 # the folders of release/shared that are games: off the release, on games-image
-GAMES := lsl2 outrun arkanoid keen1 mech sub688 carmen thexder
+GAMES := lsl2 outrun arkanoid keen1 mech sub688 carmen thexder tp55 simcity
 # JIT=1: the games volumes with the translator on (the line JIT=ON; docs/jit.md)
 JITCMD := $(if $(JIT),--cmd JIT=ON,)
 RELEASE := $(B)/release/xtgs-$(XTGS_VERSION).po
 release: $(RELEASE)
-$(RELEASE): $(B)/xtgs $(B)/xtgs16 $(B)/xtgs16.rfork $(B)/core $(B)/svc $(B)/jit $(FDIMG) tools/release_image.py \
-            tools/gsos_rfork.py res/PRODOS release/READ.ME $(shell find release/shared -type f $(foreach g,$(GAMES),-not -path 'release/shared/$(g)/*')) Makefile
+$(RELEASE): $(B)/xtgs $(B)/xtgs16 $(B)/xtgs16.rfork $(B)/core $(B)/svc $(B)/jit $(B)/fpu $(FDIMG) tools/release_image.py \
+            tools/gsos_rfork.py res/PRODOS release/READ.ME release/XTGS.CMD $(shell find release/shared -type f $(foreach g,$(GAMES),-not -path 'release/shared/$(g)/*')) Makefile
 	@[ -f $(GWBASIC) ] || { echo "release: no $(GWBASIC) for the FreeDOS folder"; exit 1; }
 	@mkdir -p $(B)/release
 	$(PY) tools/release_image.py $@ $(XTGS_VERSION) $(foreach g,$(GAMES),--without $(g))
@@ -414,12 +414,15 @@ $(RELEASE): $(B)/xtgs $(B)/xtgs16 $(B)/xtgs16.rfork $(B)/core $(B)/svc $(B)/jit 
 # there. They are not in the tree (.gitignore) and make release leaves them
 # out. run-games boots it in Ample's MAME; lsl-image and run-lsl are the
 # older names.
-GAMESIZE ?= 8192KB
+GAMESIZE ?= 16384KB
+# what a games volume must have free: two boot states of about 1 MB (one
+# each front end's) and the copy a save writes before it replaces the old
+STATEROOM ?= 3072
 games-image lsl-image: $(B)/boot/games.po
-$(B)/boot/games.po: $(B)/xtgs $(B)/xtgs16 $(B)/xtgs16.rfork $(B)/core $(B)/svc $(B)/jit $(FDIMG) tools/release_image.py \
-            tools/gsos_rfork.py res/PRODOS release/READ.ME $(shell find release/shared -type f) Makefile
+$(B)/boot/games.po: $(B)/xtgs $(B)/xtgs16 $(B)/xtgs16.rfork $(B)/core $(B)/svc $(B)/jit $(B)/fpu $(FDIMG) tools/release_image.py \
+            tools/gsos_rfork.py res/PRODOS release/READ.ME release/XTGS.CMD $(shell find release/shared -type f) Makefile
 	@mkdir -p $(B)/boot
-	VOLSIZE=$(GAMESIZE) $(PY) tools/release_image.py $@ $(XTGS_VERSION) --cmd VIDEO=TANDY $(JITCMD)
+	VOLSIZE=$(GAMESIZE) $(PY) tools/release_image.py $@ $(XTGS_VERSION) --cmd VIDEO=TANDY $(JITCMD) --room $(STATEROOM)
 
 run-games run-lsl: $(B)/boot/games.po
 	tools/mame/run-mame.sh $(B)/boot/games.po
@@ -428,10 +431,10 @@ run-games run-lsl: $(B)/boot/games.po
 # VIDEO=TANDY: a PC with the EGA (mode 0Dh), for the games that want one
 # (C:\KEEN1, C:\MECH; OutRun's and Arkanoid's EGA choices). run-games-ega boots it.
 games-ega-image: $(B)/boot/gamesega.po
-$(B)/boot/gamesega.po: $(B)/xtgs $(B)/xtgs16 $(B)/xtgs16.rfork $(B)/core $(B)/svc $(B)/jit $(FDIMG) tools/release_image.py \
-            tools/gsos_rfork.py res/PRODOS release/READ.ME $(shell find release/shared -type f) Makefile
+$(B)/boot/gamesega.po: $(B)/xtgs $(B)/xtgs16 $(B)/xtgs16.rfork $(B)/core $(B)/svc $(B)/jit $(B)/fpu $(FDIMG) tools/release_image.py \
+            tools/gsos_rfork.py res/PRODOS release/READ.ME release/XTGS.CMD $(shell find release/shared -type f) Makefile
 	@mkdir -p $(B)/boot
-	VOLSIZE=$(GAMESIZE) $(PY) tools/release_image.py $@ $(XTGS_VERSION) $(JITCMD)
+	VOLSIZE=$(GAMESIZE) $(PY) tools/release_image.py $@ $(XTGS_VERSION) $(JITCMD) --room $(STATEROOM)
 
 run-games-ega: $(B)/boot/gamesega.po
 	tools/mame/run-mame.sh $(B)/boot/gamesega.po
@@ -446,14 +449,31 @@ run-games-ega: $(B)/boot/gamesega.po
 # or an XTGS.CMD edited there, is not to be lost to a rebuild because a source
 # has changed. make games-test-image is what makes it anew.
 games-test-image: $(B)/boot/gamestest.po
-$(B)/boot/gamestest.po: $(B)/xtgs $(B)/xtgs16 $(B)/xtgs16.rfork $(B)/core $(B)/svc $(B)/jit $(FDIMG) tools/release_image.py \
-            tools/gsos_rfork.py res/PRODOS release/READ.ME $(shell find release/shared -type f) Makefile
+$(B)/boot/gamestest.po: $(B)/xtgs $(B)/xtgs16 $(B)/xtgs16.rfork $(B)/core $(B)/svc $(B)/jit $(B)/fpu $(FDIMG) tools/release_image.py \
+            tools/gsos_rfork.py res/PRODOS release/READ.ME release/XTGS.CMD $(shell find release/shared -type f) Makefile
 	@mkdir -p $(B)/boot
-	VOLSIZE=$(GAMESIZE) $(PY) tools/release_image.py $@ $(XTGS_VERSION) --cmd JIT=ON --cmd STATE=ON
+	VOLSIZE=$(GAMESIZE) $(PY) tools/release_image.py $@ $(XTGS_VERSION) --cmd JIT=ON --cmd STATE=ON --room $(STATEROOM)
 
 run-games-test:
 	@[ -f $(B)/boot/gamestest.po ] || $(MAKE) games-test-image
 	tools/mame/run-mame.sh $(B)/boot/gamestest.po
+
+# testing-image: build/boot/testing.po, a volume for trying everything on a
+# IIGS or in MAME: the EGA games volume (every folder of GAMES: the games,
+# Turbo Pascal 5.5 as C:\TP55 and SimCity 1.10 as C:\SIMCITY, both
+# set up for this PC, which are not in the tree) with the lines JIT=ON,
+# STATE=ON and FPU=8087. Each line can be taken out by a
+# '#' in its XTGS.CMD. run-testing boots the volume that is there.
+testing-image: $(B)/boot/testing.po
+$(B)/boot/testing.po: $(B)/xtgs $(B)/xtgs16 $(B)/xtgs16.rfork $(B)/core $(B)/svc $(B)/jit $(B)/fpu $(FDIMG) tools/release_image.py \
+            tools/gsos_rfork.py res/PRODOS release/READ.ME release/XTGS.CMD $(shell find release/shared -type f) Makefile
+	@mkdir -p $(B)/boot
+	VOLSIZE=$(GAMESIZE) $(PY) tools/release_image.py $@ $(XTGS_VERSION) --cmd JIT=ON --cmd STATE=ON --cmd FPU=8087 \
+	    --room $(STATEROOM)
+
+run-testing:
+	@[ -f $(B)/boot/testing.po ] || $(MAKE) testing-image
+	tools/mame/run-mame.sh $(B)/boot/testing.po
 
 run-release: $(RELEASE)
 	tools/mame/run-mame.sh $(RELEASE)

@@ -345,8 +345,10 @@ jmp .o;.r:;adc dx, 0;ret;.o:;add ax, 0x9000;call .r|jmp .o;.r:;mov bx, 5;add bx,
 add ax, 0x9000;jmp .f;times 50 nop;.f:;stc;adc dx, 0;xor byte [.f], 0x69|add ax, dx;jmp .f;times 50 nop;.f:;jmp .h;times 50 nop;.h:;xor bx, bx;adc ax, bx|add ax, 0x9000;jmp .f;times 50 nop;.f:;lahf;mov dl, ah
 add ax, 0x9000;jmp .f;times 50 nop;.f:;cmp dx, 5;adc ax, 0;xor byte [.f+1], 0x38|sub ax, 3;jmp .f;times 50 nop;.f:;mov bx, [buf+2];push bx;pop dx;rcl dx, 1|add ax, dx;jmp .f;times 50 nop;.f:;dec dx;jmp .h;times 50 nop;.h:;jc .x;inc ax;.x:
 jmp .s;.v:;db 0;.s:;nop;mov byte [.s], 0x40|jmp .s;.v:;db 0, 0, 0;.s:;nop;mov word [.v+2], 0x4200|jmp .s;.s:;mov byte [.e], 0x42;nop;.e:;nop
-fild word [bx];fiadd word [si];fistp word [bx+2]|fild word [buf+400];fld1;faddp st1, st0;fistp word [buf+400]|fild word [si];fnstsw [buf+402];fstp st0
+fild word [bx];fwait;fiadd word [si];fwait;fistp word [bx+2]|wait;inc ax;wait|fild word [buf+400];fld1;faddp st1, st0;fistp word [buf+400]|fild word [si];fnstsw [buf+402];fstp st0
 jmp .s;.v:;dw 0x4040;.s:;fild word [.v];fistp word [.e];.e:;nop;nop
+fild word [cs:bx];fiadd word [es:si];fistp word [ss:bx+2]|fld1;fld st0;fadd st0, st1;fistp word [cs:buf+404];fstp st0
+jmp .o;.h:;fnclex;inc dx;iret;.cw:;dw 0x037B;.o:;push ds;xor ax, ax;mov ds, ax;mov word [8], .h;mov [10], cs;pop ds;fldcw [.cw];fldz;fld1;fdiv st0, st1;fninit
 """
 
 

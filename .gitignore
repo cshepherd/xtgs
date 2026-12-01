@@ -18,5 +18,7 @@ release/shared/mech/
 release/shared/sub688/
 release/shared/carmen/
 release/shared/thexder/
+release/shared/tp55/
+release/shared/simcity/
 src/svc/gen/buildid.s
 tests/sane/gen/

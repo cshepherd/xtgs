@@ -3,7 +3,8 @@
 tests/com/fpuext.asm and tests/expected/fpuext.out (M9.4: the square root, the scale, the partial
 remainder, the extraction, packed decimal, and the transcendentals), and tests/com/fpumd.asm and
 tests/expected/fpumd.out (the multiply and divide done in the 8087's image instead of by SANE: random
-operands in every direction and precision, ties, and the ranges where SANE takes over).
+operands in every direction and precision, ties, and the ranges where SANE takes over), and
+tests/com/fpuas.asm and tests/expected/fpuas.out (the same for the addition and subtraction: fp_as).
 
 Each case is a few 8087 instructions; the program's report then prints the case's
 number, ST(0) as FSTP TBYTE stores it (an empty register is the indefinite), the
@@ -318,6 +319,9 @@ def main():
     cases.clear()
     md()
     write("fpumd", 8)
+    cases.clear()
+    as_()
+    write("fpuas", 8)
 
 
 def md():
@@ -342,6 +346,22 @@ def md():
                 res, inx = X(val, bits, rc_)
                 case(["fldcw [@c]", "fld tword [@b]", "fld tword [@a]", f"{op} st0, st1"], res, top(2) | (P if inx else 0),
                      a=a, b=b, c=struct.pack("<H", cw(rc_, pc_)))
+    # a divisor of 16 significant bits or fewer (fp_divsig's :short): random dividends over random short
+    # divisors and integers, each in one direction and precision; and some in all twelve
+    def rs():
+        return raw(((1 << 15) | r.getrandbits(15)) << 48, (r.getrandbits(1) << 15) | (0x3FFF + r.randint(-20, 20)))
+    for n in range(40):
+        a, b = rx(), (rs() if n % 2 else x(r.choice((3, 7, 10, 1000, 65535, 12345, 1, 2, 5, 255))))
+        rc, pc = modes[n % len(modes)]
+        res, inx = X(x_frac(a) / x_frac(b), {3: 64, 2: 53, 0: 24}[pc], rc)
+        case(["fldcw [@c]", "fld tword [@b]", "fld tword [@a]", "fdiv st0, st1"], res, top(2) | (P if inx else 0),
+             a=a, b=b, c=struct.pack("<H", cw(rc, pc)))
+    for a, b in ((x(1), x(3)), (x(2), x(3)), (raw(2 ** 64 - 1, 0x3FFF), x(65535)), (x(F(1, 7)), x(1)),
+                 (raw(2 ** 64 - 1, 0x3FFF), raw(0xFFFF << 48, 0x3FFF)), (raw(1 << 63, 0x3FFF), raw(0xFFFF << 48, 0x3FFF))):
+        for rc, pc in modes:
+            res, inx = X(x_frac(a) / x_frac(b), {3: 64, 2: 53, 0: 24}[pc], rc)
+            case(["fldcw [@c]", "fld tword [@b]", "fld tword [@a]", "fdiv st0, st1"], res, top(2) | (P if inx else 0),
+                 a=a, b=b, c=struct.pack("<H", cw(rc, pc)))
     # out of the normal range: SANE's, as before
     big = raw(1 << 63, 0x7FF0)
     case(["fld tword [@a]", "fld tword [@a]", "fmul st0, st1"], INF, top(2) | O | P, a=big)
@@ -354,6 +374,54 @@ def md():
          b=raw(1 << 63, 0x3FFF))
     case(["fld tword [@b]", "fld tword [@a]", "fdiv st0, st1"], raw(1 << 63, 0x0001), top(2), a=raw(1 << 63, 0x3FFF),
          b=raw(1 << 63, 0x7FFD))
+
+
+def as_():
+    import random
+    r = random.Random(88)
+
+    def rx(e0=0x3FFF, spread=8):
+        m = (1 << 63) | r.getrandbits(63)
+        return raw(m, (r.getrandbits(1) << 15) | (e0 + r.randint(-spread, spread)))
+    pairs = []
+    for i in range(70):
+        a = rx()
+        e = struct.unpack_from("<H", a, 8)[0] & 0x7FFF
+        spread = (0, 1, 2, 3, 15, 16, 17, 40, 63, 64, 66, 70)[i % 12]
+        b = rx(e, 0)
+        bm = int.from_bytes(b[:8], "little")
+        if i % 5 == 0:                                       # b close to a: heavy cancellation
+            bm = (int.from_bytes(a[:8], "little") ^ r.getrandbits(r.randint(1, 40))) | (1 << 63)
+        b = raw(bm, (b[8] | b[9] << 8) & 0x8000 | (e - spread if r.getrandbits(1) else e + spread) & 0x7FFF)
+        pairs.append((a, b) if r.getrandbits(1) else (b, a))
+    one = x(1)
+    under1 = raw(2 ** 64 - 1, 0x3FFE)                       # 1 - 2^-64
+    edges = [(one, x(1)), (one, x(-1)), (one, under1), (x(F(3, 2)), x(F(3, 2))),
+             (raw(2 ** 64 - 1, 0x3FFF), raw(2 ** 64 - 1, 0x3FFF)), (raw(2 ** 64 - 1, 0x3FFF), raw(1 << 63, 0x3FBF)),
+             (one, raw(1 << 63, 0x3FFF - 64)), (raw((1 << 63) | 1, 0x3FFF), raw(1 << 63, 0x3FFF - 64)),
+             (one, raw(1 << 63, 0x3FFF - 65)), (one, raw((1 << 63) | 1, 0x3FFF - 64)),
+             (one, raw(1 << 63, 0x3FFF - 80)), (one, raw((1 << 63) | (1 << 40), 0x3FFF - 100)),
+             (x(3), x(4)), (x(1000000), x(F(1, 10))), (x(F(1, 3)), x(F(-1, 3) + F(1, 2) ** 60))]
+    modes = [(rc, pc) for rc in (RN, RD, RU, RZ) for pc in (3, 2, 0)]
+    for n, (a, b) in enumerate(pairs + edges):
+        fa, fb = x_frac(a), x_frac(b)
+        for op, val in (("fadd", fa + fb), ("fsub", fa - fb)):
+            rc, pc = modes[(n * 2 + (op == "fsub")) % len(modes)]
+            for rc_, pc_ in ([(rc, pc)] if n < len(pairs) else modes):
+                bits = {3: 64, 2: 53, 0: 24}[pc_]
+                if val == 0:
+                    res, inx = raw(0, 0x8000 if rc_ == RD else 0), False
+                else:
+                    res, inx = X(val, bits, rc_)
+                case(["fldcw [@c]", "fld tword [@b]", "fld tword [@a]", f"{op} st0, st1"], res,
+                     top(2) | (P if inx else 0), a=a, b=b, c=struct.pack("<H", cw(rc_, pc_)))
+    # out of the normal range: SANE's, as before; and at its top, still here
+    big = raw(1 << 63, 0x7FFE)
+    case(["fld tword [@a]", "fld tword [@a]", "fadd st0, st1"], INF, top(2) | O | P, a=big)
+    case(["fld tword [@b]", "fld tword [@a]", "fsub st0, st1"], raw(1 << 63, 0x7FFD), top(2), a=big,
+         b=raw(1 << 63, 0x7FFD))
+    case(["fld tword [@b]", "fld tword [@a]", "fadd st0, st1"], raw(1 << 63, 0x7FFE), top(2),
+         a=raw(1 << 63, 0x7FFD), b=raw(1 << 63, 0x7FFD))
 
 
 DM = decimal.Decimal

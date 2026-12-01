@@ -49,7 +49,8 @@ for f in "$@"; do
         fi
     fi
     if [ "${XTGS_LAYOUT:-}" = alt ] && [ "$name" = "XTGS.CMD#040000" ]; then
-        { printf '+'; cat "$f"; } > "$stage/$name"
+        # the '+' before the command: the first line with anything on it but a comment
+        awk 'BEGIN { RS = "\r"; ORS = "\r" } !done && $0 !~ /^[ \t]*(#|$)/ { sub(/^[ \t]*/, "+"); done = 1 } { print }' "$f" > "$stage/$name"
     else
         cp "$f" "$stage/$name"
     fi
@@ -58,8 +59,10 @@ for f in "$@"; do
     if [ "$name" = "FPU#060000" ]; then havefpu=1; fi
     files+=("$stage/$name")
 done
+# XTGS.CMD's lines without their comments (from '#' to the line's end)
+cmd_lines() { tr '\r' '\n' < "$1" | sed 's/#.*//'; }
 if [ -n "${XTGS_JIT:-}" ] && [ -n "${havecmd:-}" ]; then
-    grep -q 'JIT=ON' "$stage/XTGS.CMD#040000" || printf 'JIT=ON\r' >> "$stage/XTGS.CMD#040000"
+    cmd_lines "$stage/XTGS.CMD#040000" | grep -q 'JIT=ON' || printf 'JIT=ON\r' >> "$stage/XTGS.CMD#040000"
     if [ -z "${havejit:-}" ]; then
         cp "$here/../build/stage/JIT#060000" "$stage/JIT#060000"
         files+=("$stage/JIT#060000")
@@ -67,9 +70,9 @@ if [ -n "${XTGS_JIT:-}" ] && [ -n "${havecmd:-}" ]; then
 fi
 if [ -n "${havecmd:-}" ]; then
     if [ -n "${XTGS_FPU:-}" ]; then
-        grep -q 'FPU=' "$stage/XTGS.CMD#040000" || printf 'FPU=8087\r' >> "$stage/XTGS.CMD#040000"
+        cmd_lines "$stage/XTGS.CMD#040000" | grep -q 'FPU=' || printf 'FPU=8087\r' >> "$stage/XTGS.CMD#040000"
     fi
-    if grep -q 'FPU=8087' "$stage/XTGS.CMD#040000" && [ -z "${havefpu:-}" ]; then
+    if cmd_lines "$stage/XTGS.CMD#040000" | grep -q 'FPU=8087' && [ -z "${havefpu:-}" ]; then
         cp "$here/../build/stage/FPU#060000" "$stage/FPU#060000"
         files+=("$stage/FPU#060000")
     fi

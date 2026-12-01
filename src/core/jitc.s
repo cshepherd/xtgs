@@ -110,7 +110,14 @@ jit_ret                    ; A = why (and above it, for 3, which bank of code), 
  asl
  tax
  jmp (jr_tab,x)
-jr_tab da jr_plain,jr_plain,jr_guard,jr_step,jr_plain,jr_any,jr_stack,jr_pure,jr_str,jr_iret
+jr_tab da jr_plain,jr_plain,jr_guard,jr_step,jr_plain,jr_any,jr_stack,jr_pure,jr_str,jr_iret,jr_nmi
+jr_nmi                     ; an 8087 instruction called from translated code (gen_jit.py, fpu) asked for
+ mx %00                    ; its interrupt: INT 2, at the IP after it (Y), as the interpreter's fpx gives it
+ inc jEP
+ sty rIP
+ lda #2
+ jsr do_int
+ jmp next_ct
 jr_plain
  mx %00
  ldx jit_pli               ; (a look at where the interpreter is given the run: the last 96, IP and CS)

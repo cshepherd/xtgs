@@ -244,7 +244,7 @@ def step_state(show):
     build(None, cmd=("S", "C=SHARED", "STATE=ON"))
     seq, t = save_state(3000)
     r = boot((t + 2400) / 60, seq)
-    if "XTGS.STATE" not in subprocess.run([CADIUS, "CATALOG", PO], capture_output=True, text=True).stdout:
+    if "XTGS.GS.STATE" not in subprocess.run([CADIUS, "CATALOG", PO], capture_output=True, text=True).stdout:
         print("\n".join(r["rows"]))
         sys.exit("FAIL open (state): the boot state was not written")
     cadius("ADDFILE", PO, HOME + "/", arg_file(HOME + "/SHARED/X..7UP/MW.MAIN.BAT"))

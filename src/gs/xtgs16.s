@@ -218,6 +218,8 @@ boot_pc
  beq :fpudone
  lda mb_layout+RG_DATA+RG_DATA
  beq :fpudone
+ lda rc_fpu                ; and only for a line FPU=8087 (read_cmd)
+ beq :nofpuf
  lda #path_fpu
  sta ld_path
  stz ld_dst
@@ -1371,54 +1373,170 @@ show_banks
  jmp crout
 
 *----------------------------------------------------------
-* read_cmd - XTGS.CMD's first line into cmd_p as a Pascal
-* string ("P" when the file is missing); a leading '+' is
-* taken off and noted in layalt. set_low copies both to the
-* mailbox once there is one.
+* read_cmd - XTGS.CMD's command into cmd_p as a Pascal string:
+* the first line with anything on it once a comment (from '#'
+* to the line's end) and the blanks around it are gone (SVC's
+* rd_clean is the same rule for the other lines), read 32
+* bytes at a time until that line ends. "P" when the file is
+* missing or has no such line; a leading '+' is taken off and
+* noted in layalt. set_low copies both to the mailbox once
+* there is one.
 *----------------------------------------------------------
 read_cmd
  mx %00
+ lda #$5001                ; "P"
+ sta cmd_p
+ stz rc_mode
+ stz rc_n
+ stz rc_fpu
  lda #path_cmd
  sta op_path
  jsl GSOS
  dw $0010                  ; OPEN
  adrl op_blk
- bcs :none
+ bcc *+5
+ jmp :none
  lda op_ref
  sta rd_ref
  sta cl_ref
+:chunk
  lda #cmdbuf
  sta rd_buf
- lda #31
+ lda #32
  sta rd_req
  stz rd_req+2
  stz rd_xfer
  jsl GSOS
- dw $0012                  ; READ (a short read is fine)
+ dw $0012                  ; READ (a short read is fine; the end of the file an error)
  adrl rd_blk
- bcs :close
+ bcc *+5
+ jmp :done
  sep #$20
  mx %10
  ldx #0
-:scan
+:byte                      ; rc_mode: 0 before the command, 1 a comment before it, 2 in it,
+                           ; then by line: 3 its start, 4 the rest of it, 5 after an F,
+                           ; 6 FPU='s name, 7 the character after its '='
  cpx rd_xfer
- bcs :len
+ bcc *+5
+ jmp :next
  lda cmdbuf,x
- cmp #$0D
- beq :len
- cmp #$0A
- beq :len
  inx
- bra :scan
+ and #$7F
+ cmp #$0D
+ beq :eol
+ cmp #$0A
+ bne :ch
+:eol
+ lda rc_mode
+ cmp #7
+ bne :eol1
+ stz rc_fpu                ; (FPU= and nothing)
+:eol1
+ cmp #2
+ bcc :eol0
+ lda #3
+ sta rc_mode
+ bra :byte
+:eol0
+ stz rc_mode
+ bra :byte
+:ch
+ ldy rc_mode
+ beq :m0
+ dey
+ beq :byte
+ dey
+ beq :m2
+ dey
+ beq :m3
+ dey
+ beq :byte
+ dey
+ beq :m5
+ dey
+ beq :m6
+ ldy #0                    ; 7: rd_readcfg's 8087 is an 8 there; anything else is none
+ cmp #'8'
+ bne :m7
+ iny
+:m7
+ sty rc_fpu
+:to4
+ lda #4
+ sta rc_mode
+ bra :byte
+:m2
+ cmp #'#'
+ beq :to4
+:store
+ ldy rc_n
+ cpy #31
+ bcs :byte
+ sta cmd_p+1,y
+ iny
+ sty rc_n
+ bra :byte
+:m0
+ cmp #'#'
+ bne :m0a
+ lda #1
+ sta rc_mode
+ bra :byte
+:m0a
+ cmp #$21
+ bcc :byte                 ; (blanks before it)
+ ldy #2
+ sty rc_mode
+ bra :store
+:m3
+ cmp #$21
+ bcs *+5                 ; (blanks before it)
+ jmp :byte
+ and #$DF
+ cmp #'F'
+ bne :to4
+ lda #5
+ sta rc_mode
+ jmp :byte
+:m5
+ cmp #'='                  ; F= is a drive
+ beq :to4
+:m6
+ cmp #'#'
+ beq :to4
+ cmp #'='
+ beq :m6e
+ lda #6
+ sta rc_mode
+ jmp :byte
+:m6e
+ lda #7
+ sta rc_mode
+ jmp :byte
+:next
+ rep #$20
+ mx %00
+ jmp :chunk
+:done
+ sep #$20
+ mx %10
+ lda rc_mode               ; the file's end after FPU=
+ cmp #7
+ bne :dn
+ stz rc_fpu
+:dn
+ ldy rc_n                  ; the blanks after it go
+:trim
+ beq :close                ; (nothing: the default stays)
+ lda cmd_p,y
+ cmp #$21
+ bcs :len
+ dey
+ bra :trim
 :len
- txa
+ tya
  sta cmd_p
- beq :close
-:copy
- lda cmdbuf-1,x
- sta cmd_p,x
- dex
- bne :copy
 :close
  rep #$20
  mx %00
@@ -2702,4 +2820,7 @@ sl_mark    ds SLOTS*2         ; a directory's next block
 cmd_p      dfb 1,'P'
            ds 32
 cmdbuf     ds 32
+rc_mode    dw 0              ; read_cmd
+rc_n       dw 0
+rc_fpu     dw 0              ; 1: a line FPU=8087
 fc_path    ds PBUF*2

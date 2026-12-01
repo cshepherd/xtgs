@@ -14,7 +14,10 @@ folder (command `S`):
 
 - the desk accessory XTGS Control (Control-Apple-Esc) has a sixth choice,
   **6 Save to start from**: the PC as it is at that moment is written to
-  the file `XTGS.STATE` beside `CORE`;
+  the file `XTGS.STATE` beside `CORE`, or `XTGS.GS.STATE` when the PC
+  is the GS/OS application's (`bs_fn`: a state is of one front end's
+  layout and the other refuses it, so each has its own, and a volume
+  started from ProDOS 8 and opened from the Finder keeps both);
 - every start after that looks for the file, and when it is this build's,
   this layout's and this configuration's, is sound, is of today or of one
   of the 250 days before, and the files the PC was started from are what
@@ -40,7 +43,7 @@ on a line of its own before the drive's (`bs_said`):
 
 | | `BS_BOOT` | |
 | --- | --- | --- |
-| Boot state not used: XTGS.CMD has changed | 3 | a line added, taken away or changed since the PC that was saved was started; the file is as that PC read it |
+| Boot state not used: XTGS.CMD has changed | 3 | a line added, taken away or changed since the PC that was saved was started; the file is as that PC read it, without its comments and blank lines (`rd_clean`), so a comment changed does not count |
 | Boot state not used: XT/GS is elsewhere in memory | 3 | another layout: saved after a start from ProDOS 8 and now opened from GS/OS, or the other way, or GS/OS gave other banks or pages |
 | Boot state not used: another build of XT/GS | 3 | `CORE` and `SVC` are not the ones that wrote it |
 | Boot state not used: the file is damaged | 4, 7 | |
@@ -147,8 +150,9 @@ it).
 +8    version 2, +10 the header's length (256)
 +12   the build: a CRC-32 of CORE's, SVC's and the 8087's sources (tools/gen_buildid.py)
 +16   MB_LAYOUT and MB_LAYALT: where every region and area is
-+42   XTGS.CMD as this start read it (the first 124 bytes, then how much
-      was read and the sum of all of it)
++42   XTGS.CMD as this start read it, without its comments and blank
+      lines (the first 124 bytes, then how much is left and the sum of all
+      of it)
 +170  the seven regions: bank, offset, pages
 +212  the map's bytes, +214 the data's pages, +216 the bytes of the
       pieces' sums, +218 the sum of the words of all that lies between the
@@ -168,7 +172,7 @@ Everything is little-endian words; the sums are of 16-bit words into 32
 bits. They find a file that is damaged; they prove nothing about who wrote
 it.
 
-The save writes `XTGS.STATE.NEW`, closes it, and only then destroys the
+The save writes `XTGS.STATE.NEW` (`XTGS.GS.NEW`), closes it, and only then destroys the
 old file and gives the new one its name (ProDOS 8 has no replace: between
 the two calls there is no state, and the next start boots).
 

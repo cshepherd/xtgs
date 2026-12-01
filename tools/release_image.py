@@ -4,7 +4,12 @@ release volume (make release).
 
 --without NAME leaves release/shared's entry NAME (a file or a folder, by
 its name there in capitals) off the volume; --cmd LINE is one more line of
-XTGS.CMD after C=SHARED (VIDEO=TANDY). make lsl-image is the two: the
+XTGS.CMD (VIDEO=TANDY): the volume's XTGS.CMD is release/XTGS.CMD, which
+explains itself in comments, with its example of the line made a setting
+(or the line at its end); --room KB stops the build, and leaves no volume,
+when less than that is free on it (the games volumes ask for room for two
+boot states, XTGS.STATE and XTGS.GS.STATE, and for the one a save writes
+before it replaces the old: make's STATEROOM). make lsl-image is the two: the
 volume with release/shared/lsl2 on it and a Tandy 1000, which make release
 leaves out.
 
@@ -15,6 +20,8 @@ a 3.5-inch disk), that a IIGS boots from and that GS/OS can launch from:
     XTGS                  the GS/OS application, its resource fork (the
                           Finder icon) with it
     CORE, SVC, XTGS.CMD   what both front ends load; the command is S
+    JIT, FPU              the translator and the 8087, loaded by both and
+                          used when XTGS.CMD's JIT=ON or FPU=8087 says so
     READ.ME               release/READ.ME, @VERSION@ filled in
     SHARED/               drive C:, the folder FreeDOS boots from:
                           third_party/freedos/fd/SHARED (the kernel,
@@ -105,14 +112,32 @@ def cadius(*args):
     subprocess.run([CADIUS, *args, "--quiet"], check=True, stdout=subprocess.DEVNULL)
 
 
+def xtgs_cmd(lines):
+    """release/XTGS.CMD, the volume's self-documenting XTGS.CMD, with
+    each --cmd LINE in it: the example of it there ("# LINE  what it
+    does") made a setting ("LINE  # what it does"), or at the end."""
+    with open(os.path.join(REL, "XTGS.CMD")) as f:
+        out = f.read().splitlines()
+    for line in lines:
+        for i, t in enumerate(out):
+            m = re.match(r"#\s*(\S+)(\s*)(.*)$", t)
+            if m and m.group(1) == line:
+                out[i] = line + (m.group(2) + "# " + m.group(3) if m.group(3) else "")
+                break
+        else:
+            out.append(line)
+    return out
+
 def main():
     image, version = sys.argv[1], sys.argv[2]
-    without, lines, rest = set(), [], sys.argv[3:]
+    without, lines, rest, room = set(), [], sys.argv[3:], 0
     while rest:
-        if len(rest) < 2 or rest[0] not in ("--without", "--cmd"):
+        if len(rest) < 2 or rest[0] not in ("--without", "--cmd", "--room"):
             sys.exit(__doc__)
         if rest[0] == "--without":
             without.add(rest[1].upper())
+        elif rest[0] == "--room":
+            room = int(rest[1])
         else:
             lines.append(rest[1])
         rest = rest[2:]
@@ -128,12 +153,11 @@ def main():
                 put(os.path.join(B, "xtgs16"), "XTGS#B30000"),
                 put(os.path.join(B, "core"), "CORE#060000"),
                 put(os.path.join(B, "svc"), "SVC#060000"),
-                put(os.path.join(B, "jit"), "JIT#060000")]      # (used only when a line of XTGS.CMD says JIT=ON)
-        if "FPU=8087" in lines:                                 # the 8087 only on a volume that asks for it, as long
-            root.append(put(os.path.join(B, "fpu"), "FPU#060000"))  # until M9.4/M9.5 and a real IIGS (docs/8087.md)
+                put(os.path.join(B, "jit"), "JIT#060000"),      # (used only when a line of XTGS.CMD says JIT=ON)
+                put(os.path.join(B, "fpu"), "FPU#060000")]      # (used only when a line says FPU=8087)
         fork = put(os.path.join(B, "xtgs16.rfork"), "XTGS#B30000_ResourceFork.bin")
         with open(os.path.join(stage, "XTGS.CMD#040000"), "w", newline="") as f:
-            f.write("".join(l + "\r" for l in ["S", "C=SHARED"] + lines))
+            f.write("".join(l + "\r" for l in xtgs_cmd(lines)))
         root.append(os.path.join(stage, "XTGS.CMD#040000"))
         with open(os.path.join(REL, "READ.ME")) as f:
             text = f.read().replace("@VERSION@", version)
@@ -175,6 +199,13 @@ def main():
     for line in out.splitlines():
         if line.strip() and not line.startswith("-"):
             print(line[:78].rstrip())
+    free = int(re.findall(r"Free : (\d+)", out)[-1]) // 2
+    if free < room:
+        os.remove(image)
+        sys.exit(f"release_image: {image} would have {free} KB free, and --room asks for {room} KB "
+                 f"(a larger VOLSIZE, or less on it)")
+    if room:
+        print(f"release_image: {free} KB free (--room {room})")
 
 
 if __name__ == "__main__":

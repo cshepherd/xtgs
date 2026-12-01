@@ -4,6 +4,27 @@ XT/GS @VERSION@
 An IBM PC/XT for the Apple IIGS: an 8088 and a PC's BIOS, video, keyboard,
 speaker and clock, in 65816 code. It needs a IIGS with 8 MB of memory.
 
+New in 1.1
+----------
+JIT Turbofan: a translator turns the PC code a program runs most into
+  the IIGS's own and runs that. Commander Keen starts three times as
+  fast, a GW-BASIC loop 2.8 times, Larry 2 and Arkanoid about 1.7
+  times. A game that waits on its timer runs no faster. To use it, take
+  the '#' off the line JIT=ON in XTGS.CMD.
+Launch DOS programs from GS/OS: open a .EXE, .COM, .BAT or .BAS file of
+  the folder SHARED in the Finder, and XT/GS starts DOS and runs it (see
+  "Starting it").
+Thaw to boot: XTGS Control's choice 6 saves the PC to a file, and with
+  STATE=ON XT/GS starts from it instead of booting FreeDOS, four times
+  as fast (see "The PC").
+8087 support: with FPU=8087 the PC has a math coprocessor. Every 8087
+  instruction works, and a Turbo Pascal 5.5 program built for the 8087
+  runs 5.7 times as fast as it does on Turbo Pascal's own software
+  emulator.
+Also: XTGS.CMD explains itself, every setting in it commented out.
+JIT=ON, STATE=ON and FPU=8087 are off until you turn them on; without
+them XT/GS runs as 1.0 did.
+
 Starting it
 -----------
 Boot this disk: ProDOS 8 starts XTGS.SYSTEM, which boots FreeDOS.
@@ -21,7 +42,9 @@ ProDOS files, and files you copy into the folder from GS/OS are there
 for DOS (names of 8.3 characters). FreeDOS, GW-BASIC and some demos are
 in it; the list is shown when DOS starts.
 
-XTGS.CMD is a text file, one line each:
+XTGS.CMD is a text file, one line each, which explains itself: a '#'
+and the rest of its line are a comment, so take the '#' off a setting
+there to use it. The settings:
   S              boot FreeDOS from the shared folder
   C=SHARED       the folder (below this one) that is drive C:
   VIDEO=TANDY    add this line for a Tandy 1000: its 16-colour modes
@@ -39,12 +62,16 @@ XTGS.CMD is a text file, one line each:
                  translated into the IIGS's own (the file JIT); some
                  programs run faster for it. It is new: without the
                  line XT/GS is as it was
+  FPU=8087       add this line and the PC has an 8087 coprocessor
+                 (the file FPU); the IIGS's SANE does some of its
+                 arithmetic. It is new as well
 
 Control-Apple-Esc, while the PC runs, has "XTGS Control" among the
 desk accessories: 1 restarts the PC (as Ctrl-Alt-Del does), 2 restarts
 it with its memory cleared, 3 saves the PC as it is (in memory, until
 XT/GS quits or the PC is restarted), 4 puts it back, 5 quits.
-6 writes the PC as it is to the file XTGS.STATE (half a megabyte:
+6 writes the PC as it is to the file XTGS.STATE (XTGS.GS.STATE when
+XT/GS was started from GS/OS, which keeps its own; half a megabyte:
 more than this disk has free), and with the line STATE=ON in XTGS.CMD
 XT/GS then starts from that file instead of booting FreeDOS, four
 times as fast. Choose 6 at a fresh prompt, before anything is run.
@@ -59,6 +86,7 @@ What is on this disk
   XTGS           XT/GS started from GS/OS, with its Finder icon
   CORE, SVC      the PC: the processor, and the BIOS and devices
   JIT            the translator that the line JIT=ON turns on
+  FPU            the 8087 that the line FPU=8087 turns on
   SHARED/        KERNEL.SYS, SETVER.SYS: the FreeDOS kernel (GNU GPL 2)
                  COMMAND.COM: FreeCOM (GNU GPL 2)
                  NANSI.SYS: the ANSI console driver NANSI 4.0d

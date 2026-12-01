@@ -371,6 +371,8 @@ boot_pc
  beq :fpudone
  lda mb_layout+RG_DATA+RG_DATA
  beq :fpudone
+ lda rc_fpu                ; and only for a line FPU=8087 (read_cmd)
+ beq :nofpuf
  lda #<path_fpu
  sta ld_path
  lda #>path_fpu
@@ -1514,9 +1516,13 @@ new_handle
  rts
 
 *----------------------------------------------------------
-* read_cmd - XTGS.CMD's first line into mb_cmd as a Pascal
-* string; "P" when the file is missing. A leading '+' is
-* taken off and noted in mb_layalt. Emulation in/out.
+* read_cmd - XTGS.CMD's command into mb_cmd as a Pascal
+* string: the first line with anything on it once a comment
+* (from '#' to the line's end) and the blanks around it are
+* gone (SVC's rd_clean is the same rule for the other lines).
+* The file is read 32 bytes at a time until that line ends.
+* "P" when the file is missing or has no such line. A leading
+* '+' is taken off and noted in mb_layalt. Emulation in/out.
 *----------------------------------------------------------
 read_cmd
  mx %11
@@ -1524,6 +1530,9 @@ read_cmd
  sta mb_cmd
  lda #'P'
  sta mb_cmd+1
+ stz rc_mode
+ stz rc_n
+ stz rc_fpu
  lda #<path_cmd
  sta open_path
  lda #>path_cmd
@@ -1531,41 +1540,141 @@ read_cmd
  jsr MLI
  dfb $C8                   ; OPEN
  da open_parms
- bcs :none
+ bcc *+5
+ jmp :none
  lda open_ref
  sta read_ref
  sta close_ref
+:chunk
  lda #<cmdbuf
  sta read_buf
  lda #>cmdbuf
  sta read_buf+1
- lda #31
+ lda #32
  sta read_len
  stz read_len+1
  jsr MLI
- dfb $CA                   ; READ (a short read is fine)
+ dfb $CA                   ; READ (a short read is fine; the end of the file an error)
  da read_parms
- bcs :close
+ bcc *+5
+ jmp :done
  ldx #0
-:scan
+:byte                      ; rc_mode: 0 before the command, 1 a comment before it, 2 in it,
+                           ; then by line: 3 its start, 4 the rest of it, 5 after an F,
+                           ; 6 FPU='s name, 7 the character after its '='
  cpx read_xfer
- bcs :len
+ bcc *+5
+ jmp :chunk
  lda cmdbuf,x
- cmp #$0D
- beq :len
- cmp #$0A
- beq :len
  inx
- bne :scan
+ and #$7F
+ cmp #$0D
+ beq :eol
+ cmp #$0A
+ bne :ch
+:eol
+ lda rc_mode
+ cmp #7
+ bne :eol1
+ stz rc_fpu                ; (FPU= and nothing)
+:eol1
+ cmp #2
+ bcc :eol0
+ lda #3
+ sta rc_mode
+ bra :byte
+:eol0
+ stz rc_mode
+ bra :byte
+:ch
+ ldy rc_mode
+ beq :m0
+ dey
+ beq :byte
+ dey
+ beq :m2
+ dey
+ beq :m3
+ dey
+ beq :byte
+ dey
+ beq :m5
+ dey
+ beq :m6
+ ldy #0                    ; 7: rd_readcfg's 8087 is an 8 there; anything else is none
+ cmp #'8'
+ bne :m7
+ iny
+:m7
+ sty rc_fpu
+:to4
+ lda #4
+ sta rc_mode
+ bra :byte
+:m2
+ cmp #'#'
+ beq :to4
+:store
+ ldy rc_n
+ cpy #31
+ bcs :byte
+ sta mb_cmd+1,y
+ iny
+ sty rc_n
+ bra :byte
+:m0
+ cmp #'#'
+ bne :m0a
+ lda #1
+ sta rc_mode
+ bra :byte
+:m0a
+ cmp #$21
+ bcc :byte                 ; (blanks before it)
+ ldy #2
+ sty rc_mode
+ bra :store
+:m3
+ cmp #$21
+ bcs *+5                 ; (blanks before it)
+ jmp :byte
+ and #$DF
+ cmp #'F'
+ bne :to4
+ lda #5
+ sta rc_mode
+ jmp :byte
+:m5
+ cmp #'='                  ; F= is a drive
+ beq :to4
+:m6
+ cmp #'#'
+ beq :to4
+ cmp #'='
+ beq :m6e
+ lda #6
+ sta rc_mode
+ jmp :byte
+:m6e
+ lda #7
+ sta rc_mode
+ jmp :byte
+:done
+ lda rc_mode               ; the file's end after FPU=
+ cmp #7
+ bne :dn
+ stz rc_fpu
+:dn
+ ldy rc_n                  ; the blanks after it go
+:trim
+ beq :close                ; (nothing: the default stays)
+ lda mb_cmd,y
+ cmp #$21
+ bcs :len
+ dey
+ bra :trim
 :len
- stx mb_cmd
- txa
- beq :close
-:copy
- lda cmdbuf-1,x
- sta mb_cmd,x
- dex
- bne :copy
+ sty mb_cmd
 :close
  jsr MLI
  dfb $CC                   ; CLOSE
@@ -2080,6 +2189,9 @@ ld_alloc   dfb 0
 ld_stage   dfb 0
 rem        ds 3
 cmdbuf     ds 32
+rc_mode    dfb 0             ; read_cmd
+rc_n       dfb 0
+rc_fpu     dfb 0             ; 1: a line FPU=8087
 pathbuf    ds 64
 
  err *-1/$4000             ; the loader ends below the bounce buffer (and

@@ -61,6 +61,10 @@ rd_state   dw 0              ; 0 off, 1 waiting for DOS's INT 21h, 2 for its EXE
                              ; 3 installing, 4 the drive is there, 5 it could not be
 rd_cfg     dw 0              ; 0 no share asked for, 1 found, 2 not a directory
 rd_kx      dw 0              ; rd_readcfg: the line is MOUSE= (0), XMS= (1), JIT= (2) or STATE= (3)
+rd_co      dw 0              ; rd_clean: where it writes, the line's start, after its last
+rd_cs      dw 0              ; character that is not a blank, and 1 in a comment
+rd_cl      dw 0
+rd_cm      dw 0
 rd_boot    dw 0              ; the S command: DOS itself comes from the share
 rd_early   dw 0              ; while it boots from there: hook21 goes in at the
                              ; first BIOS call and stays until the shell's EXEC
@@ -316,7 +320,7 @@ rd_readcfg
  jsr h_ref
  lda #BOUNCEBUF
  sta >MB_MLI_PARMS+2
- lda #512
+ lda #BOUNCE_LEN-1         ; (rd_clean may put a return after the last byte)
  sta >MB_MLI_PARMS+4
  lda #$CA
  jsr mli
@@ -326,6 +330,7 @@ rd_readcfg
 :close
  ldx rd_ent
  jsr p_close
+ jsr rd_clean              ; the comments and the blank lines gone
  ldx #0                    ; its first 124 bytes, how much of it was read, and the sum of all
  stz sv0                   ; that was (every line this routine goes by)
  sep #$20
@@ -669,6 +674,87 @@ rd_cfgch
  rts
 :end
  lda #0
+ rts
+
+* rd_clean - XTGS.CMD as read (BOUNCEBUF, rd_len bytes) made
+* what the rest of rd_readcfg goes by, and the boot state
+* holds a state to: each line without its comment (from '#'
+* to the line's end) and the blanks before and after what is
+* left, ending in a return, and a line with nothing left on it
+* gone. So the first line is the command: the loaders'
+* read_cmd take it by the same rule. In place (it writes no
+* further than it has read, and one byte past the end).
+rd_clean
+ mx %00
+ ldx #0
+ stx rd_co
+ stx rd_cs
+ stx rd_cl
+ stz rd_cm
+:ch
+ cpx rd_len
+ bcs :end
+ lda >BOUNCEBUF,x
+ inx
+ and #$007F
+ cmp #$0D
+ beq :eol
+ cmp #$0A
+ beq :eol
+ ldy rd_cm
+ bne :ch
+ cmp #'#'
+ bne :c1
+ inc rd_cm
+ bra :ch
+:c1
+ cmp #$21
+ bcs :put
+ ldy rd_co                 ; a blank: none at the line's start
+ cpy rd_cs
+ beq :ch
+:put
+ phx
+ ldx rd_co
+ sep #$20
+ mx %10
+ sta >BOUNCEBUF,x
+ rep #$20
+ mx %00
+ inx
+ stx rd_co
+ cmp #$21
+ bcc :blank
+ stx rd_cl
+:blank
+ plx
+ bra :ch
+:eol
+ jsr :line
+ bra :ch
+:end
+ jsr :line
+ lda rd_co
+ sta rd_len
+ rts
+:line                      ; the line's end: its trailing blanks gone and a return, or nothing
+ stz rd_cm
+ phx
+ ldx rd_cl
+ cpx rd_cs
+ beq :gone
+ lda #$0D
+ sep #$20
+ mx %10
+ sta >BOUNCEBUF,x
+ rep #$20
+ mx %00
+ inx
+ stx rd_cs
+ stx rd_cl
+:gone
+ stx rd_co
+ plx
  rts
 
 * rd_mkroot - rd_root as a full pathname (a partial one is
