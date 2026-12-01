@@ -1,0 +1,8 @@
+{
+ "com": "fpudet.asm",
+ "name": "FPUDET.COM",
+ "args": "",
+ "exit": 0,
+ "cmd": ["# XTGS.CMD's comments (rd_clean, read_cmd): a line of one,", "", "   \t ", "   # one indented,", "fpu=off", "  FPU=8087   # and one after a setting: the last FPU= line is the one (the loaders' read_cmd too)", "XMS=OFF#with no blank before it"],
+ "stdout": "fpudet.out"
+}

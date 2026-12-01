@@ -1,0 +1,8 @@
+{
+ "com": "fpuas.asm",
+ "name": "FPUAS.COM",
+ "args": "",
+ "exit": 0,
+ "cmd": ["FPU=8087"],
+ "stdout": "fpuas.out"
+}
